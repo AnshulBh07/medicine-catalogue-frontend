@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -32,26 +32,51 @@ export const MyAccountScreen: React.FC = () => {
   const [isRemoving, setIsRemoving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+  const isRemovingRef = useRef(false);
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
+  }, []);
 
   const initials = user?.name ? user.name.slice(0, 2).toUpperCase() : 'U';
   const roleDisplay = isAdmin ? 'Administrator' : 'Catalogue Staff';
 
   const handleConfirmRemoveImage = async () => {
+    if (isRemovingRef.current) return;
+    isRemovingRef.current = true;
     try {
       setIsRemoving(true);
       setErrorMessage(null);
       const updatedUser = await userProfileService.removeProfileImage();
       await updateUser(updatedUser);
-      setShowRemoveDialog(false);
-      setSuccessMessage('Profile picture removed successfully');
-      setTimeout(() => setSuccessMessage(null), 3000);
+      if (isMountedRef.current) {
+        setShowRemoveDialog(false);
+        setSuccessMessage('Profile picture removed successfully');
+        if (successTimerRef.current) clearTimeout(successTimerRef.current);
+        successTimerRef.current = setTimeout(() => {
+          if (isMountedRef.current) setSuccessMessage(null);
+        }, 3000);
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to remove profile picture';
-      setErrorMessage(msg);
-      setShowRemoveDialog(false);
-      Alert.alert('Error', msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to remove profile picture';
+        setErrorMessage(msg);
+        setShowRemoveDialog(false);
+        Alert.alert('Error', msg);
+      }
     } finally {
-      setIsRemoving(false);
+      isRemovingRef.current = false;
+      if (isMountedRef.current) {
+        setIsRemoving(false);
+      }
     }
   };
 

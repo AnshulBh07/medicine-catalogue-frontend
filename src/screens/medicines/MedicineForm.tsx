@@ -12,7 +12,24 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useNavigation } from '@react-navigation/native';
-import { ocrService } from '../../services/ocrService';
+import {
+  ocrService,
+  OcrServiceError,
+  type AssistedOcrExecutionResult,
+  type OcrRecognitionResult,
+} from '../../services/ocrService';
+import { mapConfirmedReviewToMedicineFormValues } from '../../services/ocrReviewHelper';
+import {
+  createOcrReviewSession,
+  deleteOcrReviewSession,
+  getOcrReviewSession,
+  markOcrReviewSessionApplied,
+} from '../../services/ocrReviewSessionStore';
+import {
+  isValidIsoCalendarDate,
+  parseStrictDecimal,
+} from '../../utils/validation.utils';
+import { isAiOcrEnabled } from '../../config/env';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   AppScreen,
@@ -57,215 +74,17 @@ import type {
   PublicSalt,
 } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
-import { MedicineScannerModal } from './MedicineScannerModal';
+import { MedicineScannerModal, type ScannedPhoto } from './MedicineScannerModal';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
-// Offline / Fallback sample data
-const FALLBACK_MANUFACTURERS: PublicManufacturer[] = [
-  { id: 'mfg-1', name: 'Acme Pharma Ltd.', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'mfg-2', name: 'Global Pharma', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'mfg-3', name: 'HealthCare Labs', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'mfg-4', name: 'LifeCare Pharma', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'mfg-5', name: 'Medico Health Pvt. Ltd.', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-];
-
-const FALLBACK_SALTS: PublicSalt[] = [
-  { id: 'salt-1', name: 'Paracetamol', description: 'Analgesic / Antipyretic', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'salt-2', name: 'Caffeine', description: 'Stimulant', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'salt-3', name: 'Amoxicillin', description: 'Antibiotic', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'salt-4', name: 'Clavulanic Acid', description: 'Beta-lactamase inhibitor', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'salt-5', name: 'Cetirizine', description: 'Antihistamine', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'salt-6', name: 'Omeprazole', description: 'Proton-pump inhibitor', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'salt-7', name: 'Ibuprofen', description: 'NSAID', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'salt-8', name: 'Atorvastatin', description: 'Statin', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'salt-9', name: 'Domperidone', description: 'Antiemetic', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'salt-10', name: 'Pantoprazole', description: 'Proton-pump inhibitor', active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-];
-
-const FALLBACK_MRS: PublicMr[] = [
-  { id: 'mr-1', name: 'Ravi Kumar', company: 'Acme Pharma Ltd.', phone: '+919876543210', email: 'ravi@acme.com', notes: null, active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'mr-2', name: 'Priya Sharma', company: 'Global Pharma', phone: '+919876543211', email: 'priya@global.com', notes: null, active: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-];
-
-const SAMPLE_MEDICINES: Record<string, PublicMedicine> = {
-  'med-1': {
-    id: 'med-1',
-    name: 'Paracetamol 500mg Tablet',
-    composition: { id: 'comp-1', displayText: 'Paracetamol 500mg' },
-    form: 'TABLET',
-    packQuantity: 10,
-    packUnit: 'TABLET',
-    shortDescription: 'Analgesic / Antipyretic',
-    imageUrl: null,
-    uses: 'Pain relief and fever reduction',
-    recommendedAgeGroup: 'Adults and children over 12',
-    directions: 'Take 1-2 tablets every 4-6 hours as needed',
-    warnings: 'Do not exceed 4g in 24 hours',
-    storageInstructions: 'Store below 25°C',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-2': {
-    id: 'med-2',
-    name: 'Amoxicillin 500mg Capsule',
-    composition: { id: 'comp-2', displayText: 'Amoxicillin 500mg' },
-    form: 'CAPSULE',
-    packQuantity: 15,
-    packUnit: 'CAPSULE',
-    shortDescription: 'Antibiotic',
-    imageUrl: null,
-    uses: 'Bacterial infections',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take 1 capsule 3 times daily',
-    warnings: 'Complete full course of antibiotics',
-    storageInstructions: 'Store in a dry place',
-    barcode: null,
-    prescriptionRequired: true,
-    manufacturer: { id: 'mfg-2', name: 'Global Pharma' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-3': {
-    id: 'med-3',
-    name: 'Cetirizine 10mg Tablet',
-    composition: { id: 'comp-3', displayText: 'Cetirizine 10mg' },
-    form: 'TABLET',
-    packQuantity: 10,
-    packUnit: 'TABLET',
-    shortDescription: 'Antihistamine',
-    imageUrl: null,
-    uses: 'Allergies and hay fever',
-    recommendedAgeGroup: 'Adults and children over 6',
-    directions: 'Take 1 tablet daily',
-    warnings: 'May cause drowsiness',
-    storageInstructions: 'Store below 30°C',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-4': {
-    id: 'med-4',
-    name: 'Omeprazole 20mg Capsule',
-    composition: { id: 'comp-4', displayText: 'Omeprazole 20mg' },
-    form: 'CAPSULE',
-    packQuantity: 14,
-    packUnit: 'CAPSULE',
-    shortDescription: 'Anti-ulcer',
-    imageUrl: null,
-    uses: 'Acid reflux and stomach ulcers',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take 1 capsule before breakfast',
-    warnings: 'Swallow whole with water',
-    storageInstructions: 'Store in original blister',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-3', name: 'HealthCare Labs' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-5': {
-    id: 'med-5',
-    name: 'Ibuprofen 400mg Tablet',
-    composition: { id: 'comp-5', displayText: 'Ibuprofen 400mg' },
-    form: 'TABLET',
-    packQuantity: 10,
-    packUnit: 'TABLET',
-    shortDescription: 'NSAID',
-    imageUrl: null,
-    uses: 'Inflammation and pain relief',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take with food or milk',
-    warnings: 'Avoid if stomach ulcers present',
-    storageInstructions: 'Keep in a cool dry place',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-2', name: 'Global Pharma' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-6': {
-    id: 'med-6',
-    name: 'Amlodipine 5mg Tablet',
-    composition: { id: 'comp-6', displayText: 'Amlodipine 5mg' },
-    form: 'TABLET',
-    packQuantity: 30,
-    packUnit: 'TABLET',
-    shortDescription: 'Calcium Channel Blocker',
-    imageUrl: null,
-    uses: 'High blood pressure and angina',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take 1 tablet once daily',
-    warnings: 'Monitor blood pressure regularly',
-    storageInstructions: 'Protect from light',
-    barcode: null,
-    prescriptionRequired: true,
-    manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-7': {
-    id: 'med-7',
-    name: 'Atorvastatin 10mg Tablet',
-    composition: { id: 'comp-7', displayText: 'Atorvastatin 10mg' },
-    form: 'TABLET',
-    packQuantity: 10,
-    packUnit: 'TABLET',
-    shortDescription: 'Lipid Lowering Agent',
-    imageUrl: null,
-    uses: 'Cholesterol management',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take 1 tablet at night',
-    warnings: 'Avoid excessive grapefruit juice',
-    storageInstructions: 'Store below 25°C',
-    barcode: null,
-    prescriptionRequired: true,
-    manufacturer: { id: 'mfg-3', name: 'HealthCare Labs' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-8': {
-    id: 'med-8',
-    name: 'Panadol Extra 500mg/65mg Tablet',
-    composition: { id: 'comp-8', displayText: 'Paracetamol 500mg + Caffeine 65mg' },
-    form: 'TABLET',
-    packQuantity: 20,
-    packUnit: 'TABLET',
-    shortDescription: 'Dual Action Analgesic',
-    imageUrl: null,
-    uses: 'Severe headache and migraine relief',
-    recommendedAgeGroup: 'Adults and children over 12',
-    directions: 'Take 1-2 tablets every 4-6 hours',
-    warnings: 'Contains caffeine. Do not exceed 8 tablets daily',
-    storageInstructions: 'Store below 25°C',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-};
+const createEmptySaltRow = (id = 'salt-row-1'): FormSaltRow => ({
+  id,
+  saltId: '',
+  name: '',
+  amount: '',
+  unit: 'MG',
+});
 
 // Form Options
 const MEDICINE_FORM_OPTIONS: DropdownOption<MedicineFormType>[] = [
@@ -335,6 +154,8 @@ export type { SelectedMedicineImage };
 export interface MedicineFormProps {
   mode: 'create' | 'edit';
   medicineId?: string;
+  ocrReviewSessionId?: string;
+  returnDealParams?: boolean;
   onSuccess?: (medicine: PublicMedicine) => void;
   onDeleteSuccess?: () => void;
   onCancel?: () => void;
@@ -343,16 +164,18 @@ export interface MedicineFormProps {
 export const MedicineForm: React.FC<MedicineFormProps> = ({
   mode,
   medicineId,
+  ocrReviewSessionId,
+  returnDealParams,
   onSuccess,
   onDeleteSuccess,
   onCancel,
 }) => {
   const navigation = useNavigation<NavigationProp>();
 
-  // Reference Metadata State
-  const [manufacturers, setManufacturers] = useState<PublicManufacturer[]>(FALLBACK_MANUFACTURERS);
-  const [mrs, setMrs] = useState<PublicMr[]>(FALLBACK_MRS);
-  const [salts, setSalts] = useState<PublicSalt[]>(FALLBACK_SALTS);
+  // Reference Metadata State (populated from backend, never hardcoded fake IDs)
+  const [manufacturers, setManufacturers] = useState<PublicManufacturer[]>([]);
+  const [mrs, setMrs] = useState<PublicMr[]>([]);
+  const [salts, setSalts] = useState<PublicSalt[]>([]);
 
   // Form Initial Fetch State (for Edit mode)
   const [isLoadingInitial, setIsLoadingInitial] = useState(mode === 'edit');
@@ -369,15 +192,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
 
   // Multi-Salt Composition State
-  const [saltRows, setSaltRows] = useState<FormSaltRow[]>([
-    {
-      id: 'salt-row-1',
-      saltId: FALLBACK_SALTS[0]?.id || 'salt-1',
-      name: FALLBACK_SALTS[0]?.name || 'Paracetamol',
-      amount: '500',
-      unit: 'MG',
-    },
-  ]);
+  const [saltRows, setSaltRows] = useState<FormSaltRow[]>([createEmptySaltRow('salt-row-1')]);
 
   // Packaging State
   const [packQuantity, setPackQuantity] = useState('10');
@@ -392,12 +207,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   const [prescriptionRequired, setPrescriptionRequired] = useState(false);
 
   // Manufacturer & MR State
-  const [manufacturerName, setManufacturerName] = useState(
-    FALLBACK_MANUFACTURERS[0]?.name || 'Acme Pharma Ltd.',
-  );
-  const [manufacturerId, setManufacturerId] = useState<string | null>(
-    FALLBACK_MANUFACTURERS[0]?.id || 'mfg-1',
-  );
+  const [manufacturerName, setManufacturerName] = useState('');
+  const [manufacturerId, setManufacturerId] = useState<string | null>(null);
   const [mrId, setMrId] = useState<string | null>(null);
 
   // First Batch State (For initial medicine creation)
@@ -412,13 +223,21 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   const [gstPercent, setGstPercent] = useState('');
   const [scheme, setScheme] = useState('');
   const [privateNotes, setPrivateNotes] = useState('');
+  const commercialDetailsLoadedRef = useRef(false);
+  const commercialDetailsDirtyRef = useRef(false);
 
   // Feature 3: Medicine Photo Scanner State
   const [showScannerModal, setShowScannerModal] = useState(false);
-  const [scannedPhotos, setScannedPhotos] = useState<
-    Array<{ uri: string; base64?: string | null; label: string }>
-  >([]);
+  const [scannedPhotos, setScannedPhotos] = useState<ScannedPhoto[]>([]);
   const [isScanningOcr, setIsScanningOcr] = useState(false);
+  const [ocrRecognitionResult, setOcrRecognitionResult] =
+    useState<OcrRecognitionResult | null>(null);
+  const [activeOcrSessionId, setActiveOcrSessionId] = useState<string | null>(
+    ocrReviewSessionId ?? null,
+  );
+  const activeOcrSessionIdRef = useRef<string | null>(ocrReviewSessionId ?? null);
+  const [isOcrOriginatedDraft, setIsOcrOriginatedDraft] = useState(Boolean(ocrReviewSessionId));
+  const isOcrOriginatedRef = useRef(Boolean(ocrReviewSessionId));
   const [scanFeedback, setScanFeedback] = useState<{
     type: 'success' | 'warning';
     message: string;
@@ -428,7 +247,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   // Dynamic Autocomplete Recommendations & Loading states
   const [saltRecommendations, setSaltRecommendations] = useState<Record<string, PublicSalt[]>>({});
   const [isLoadingSalts, setIsLoadingSalts] = useState<Record<string, boolean>>({});
-  const [mfgRecommendations, setMfgRecommendations] = useState<PublicManufacturer[]>(FALLBACK_MANUFACTURERS);
+  const [mfgRecommendations, setMfgRecommendations] = useState<PublicManufacturer[]>([]);
   const [isLoadingMfg, setIsLoadingMfg] = useState(false);
 
   // Field focus refs for seamless form navigation
@@ -439,11 +258,16 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
   // Draft State (for Add Medicine mode)
   const [isDraftRestored, setIsDraftRestored] = useState(false);
+  const isDraftRestoredRef = useRef(false);
   const [showDiscardDraftDialog, setShowDiscardDraftDialog] = useState(false);
   const draftSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialDraftCheckedRef = useRef(false);
   const isMountedRef = useRef(true);
+  const isDirtyRef = useRef(false);
+  const isSubmittingRef = useRef(false);
+  const saltSearchSeqRef = useRef<Record<string, number>>({});
+  const mfgSearchSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -459,15 +283,20 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   }, []);
 
   // Restore Draft on Mount (Create Mode & Admin)
+  // Never allow a stale saved draft to overwrite confirmed OCR review values.
   useEffect(() => {
     if (mode !== 'create' || !isAdmin || isAuthLoading) return;
+    if (ocrReviewSessionId || activeOcrSessionIdRef.current) {
+      initialDraftCheckedRef.current = true;
+      return;
+    }
 
     let isMounted = true;
 
     async function restoreDraft() {
       try {
         const draft = await storage.getMedicineDraft();
-        if (!draft || !isMounted) return;
+        if (!draft || !isMounted || ocrReviewSessionId || activeOcrSessionIdRef.current) return;
 
         if (draft.name) setName(draft.name);
         if (draft.form) setForm(draft.form as MedicineFormType);
@@ -500,7 +329,12 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         if (draft.selectedImage && draft.selectedImage.uri) {
           setSelectedImage(draft.selectedImage);
         }
+        if (draft.isOcrOriginated) {
+          setIsOcrOriginatedDraft(true);
+          isOcrOriginatedRef.current = true;
+        }
 
+        isDraftRestoredRef.current = true;
         setIsDraftRestored(true);
       } catch (err) {
         console.warn('Unable to load medicine draft:', err);
@@ -535,7 +369,13 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   };
 
   const markDirty = () => {
+    isDirtyRef.current = true;
     if (!isDirty) setIsDirty(true);
+  };
+
+  const markCommercialDirty = () => {
+    commercialDetailsDirtyRef.current = true;
+    markDirty();
   };
 
   // Auto-Save Draft on Change (Create Mode)
@@ -558,6 +398,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       selectedImage ||
       mrp.trim() ||
       purchaseRate.trim() ||
+      discountPercent.trim() ||
+      gstPercent.trim() ||
       batchNumber.trim() ||
       manufacturingDate.trim() ||
       expiryDate.trim() ||
@@ -567,7 +409,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       storageInstructions.trim() ||
       privateNotes.trim() ||
       scheme.trim() ||
-      (saltRows.length > 1 || (saltRows[0] && saltRows[0].name !== 'Paracetamol'))
+      manufacturerName.trim() ||
+      saltRows.some((r) => r.name.trim() || r.amount.trim())
     );
 
     if (!hasContent) return;
@@ -608,12 +451,20 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       gstPercent,
       scheme,
       privateNotes,
+      isOcrOriginated: Boolean(activeOcrSessionId || ocrReviewSessionId || isOcrOriginatedDraft),
       savedAt: new Date().toISOString(),
     };
 
     void storage.saveMedicineDraft(draft);
   }, [
     mode,
+    isAdmin,
+    isAuthLoading,
+    isDirty,
+    isDraftRestored,
+    activeOcrSessionId,
+    ocrReviewSessionId,
+    isOcrOriginatedDraft,
     name,
     form,
     shortDescription,
@@ -666,7 +517,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
   const handleExecuteDiscardDraft = async () => {
     await storage.clearMedicineDraft();
+    if (activeOcrSessionIdRef.current) {
+      deleteOcrReviewSession(activeOcrSessionIdRef.current);
+      activeOcrSessionIdRef.current = null;
+      setActiveOcrSessionId(null);
+    }
+    isDraftRestoredRef.current = false;
     setIsDraftRestored(false);
+    isOcrOriginatedRef.current = false;
+    setIsOcrOriginatedDraft(false);
     setShowDiscardDraftDialog(false);
     setName('');
     setForm('TABLET');
@@ -675,13 +534,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     setSelectedImage(null);
     setExistingImageUrl(null);
     setSaltRows([
-      {
-        id: 'salt-row-1',
-        saltId: FALLBACK_SALTS[0]?.id || 'salt-1',
-        name: FALLBACK_SALTS[0]?.name || 'Paracetamol',
-        amount: '500',
-        unit: 'MG',
-      },
+      salts[0]
+        ? { id: 'salt-row-1', saltId: salts[0].id, name: salts[0].name, amount: '500', unit: 'MG' }
+        : createEmptySaltRow('salt-row-1'),
     ]);
     setPackQuantity('10');
     setPackUnit('TABLET');
@@ -691,8 +546,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     setWarnings('');
     setStorageInstructions('');
     setPrescriptionRequired(false);
-    setManufacturerName(FALLBACK_MANUFACTURERS[0]?.name || 'Acme Pharma Ltd.');
-    setManufacturerId(FALLBACK_MANUFACTURERS[0]?.id || 'mfg-1');
+    setManufacturerName(manufacturers[0]?.name || '');
+    setManufacturerId(manufacturers[0]?.id || null);
     setMrId(null);
     setBatchNumber('');
     setManufacturingDate('');
@@ -705,7 +560,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     setPrivateNotes('');
     setFieldErrors({});
     setGeneralError(null);
+    isDirtyRef.current = false;
     setIsDirty(false);
+    commercialDetailsDirtyRef.current = false;
   };
 
   // Debounced search for salts per row
@@ -725,6 +582,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     }
 
     const trimmed = query.trim();
+    const seq = (saltSearchSeqRef.current[rowId] ?? 0) + 1;
+    saltSearchSeqRef.current[rowId] = seq;
+
     if (!trimmed) {
       setSaltRecommendations((prev) => ({ ...prev, [rowId]: salts.slice(0, 10) }));
       setIsLoadingSalts((prev) => ({ ...prev, [rowId]: false }));
@@ -737,6 +597,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         const res = await apiClient.get<{ salts: PublicSalt[] }>(
           `/salts?search=${encodeURIComponent(trimmed)}`,
         );
+        if (!isMountedRef.current || saltSearchSeqRef.current[rowId] !== seq) return;
         if (res && Array.isArray(res.salts)) {
           setSaltRecommendations((prev) => ({ ...prev, [rowId]: res.salts }));
         } else {
@@ -744,10 +605,13 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           setSaltRecommendations((prev) => ({ ...prev, [rowId]: filtered }));
         }
       } catch {
+        if (!isMountedRef.current || saltSearchSeqRef.current[rowId] !== seq) return;
         const filtered = salts.filter((s) => s.name.toLowerCase().includes(trimmed.toLowerCase()));
         setSaltRecommendations((prev) => ({ ...prev, [rowId]: filtered }));
       } finally {
-        setIsLoadingSalts((prev) => ({ ...prev, [rowId]: false }));
+        if (isMountedRef.current && saltSearchSeqRef.current[rowId] === seq) {
+          setIsLoadingSalts((prev) => ({ ...prev, [rowId]: false }));
+        }
       }
     }, 150);
   }, [salts]);
@@ -758,6 +622,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     }
 
     const trimmed = query.trim();
+    const seq = mfgSearchSeqRef.current + 1;
+    mfgSearchSeqRef.current = seq;
+
     if (!trimmed) {
       setMfgRecommendations(manufacturers.slice(0, 10));
       setIsLoadingMfg(false);
@@ -770,6 +637,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         const res = await apiClient.get<{ manufacturers: PublicManufacturer[] }>(
           `/manufacturers?search=${encodeURIComponent(trimmed)}`,
         );
+        if (!isMountedRef.current || mfgSearchSeqRef.current !== seq) return;
         if (res && Array.isArray(res.manufacturers)) {
           setMfgRecommendations(res.manufacturers);
         } else {
@@ -777,10 +645,13 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           setMfgRecommendations(filtered);
         }
       } catch {
+        if (!isMountedRef.current || mfgSearchSeqRef.current !== seq) return;
         const filtered = manufacturers.filter((m) => m.name.toLowerCase().includes(trimmed.toLowerCase()));
         setMfgRecommendations(filtered);
       } finally {
-        setIsLoadingMfg(false);
+        if (isMountedRef.current && mfgSearchSeqRef.current === seq) {
+          setIsLoadingMfg(false);
+        }
       }
     }, 150);
   }, [manufacturers]);
@@ -791,6 +662,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       if (mode === 'edit') {
         setIsLoadingInitial(true);
         setInitialFetchError(null);
+        commercialDetailsLoadedRef.current = false;
+        commercialDetailsDirtyRef.current = false;
       }
 
       const [mfgRes, mrRes, saltRes] = await Promise.allSettled([
@@ -799,43 +672,70 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         apiClient.get<{ salts: PublicSalt[] }>('/salts'),
       ]);
 
+      if (!isMountedRef.current) return;
+
+      const isCreatePristine =
+        mode === 'create' &&
+        !ocrReviewSessionId &&
+        !activeOcrSessionIdRef.current &&
+        !isDirtyRef.current &&
+        !isDraftRestoredRef.current &&
+        !isOcrOriginatedRef.current;
+
       if (mfgRes.status === 'fulfilled' && Array.isArray(mfgRes.value?.manufacturers) && mfgRes.value.manufacturers.length > 0) {
-        setManufacturers(mfgRes.value.manufacturers);
-        setMfgRecommendations(mfgRes.value.manufacturers);
-        if (mode === 'create') {
-          setManufacturerName(mfgRes.value.manufacturers[0].name);
-          setManufacturerId(mfgRes.value.manufacturers[0].id);
+        const loadedMfgs = mfgRes.value.manufacturers;
+        setManufacturers(loadedMfgs);
+        setMfgRecommendations(loadedMfgs);
+        if (isCreatePristine) {
+          setManufacturerName((prev) => (prev.trim() ? prev : loadedMfgs[0].name));
+          setManufacturerId((prev) => (prev ? prev : loadedMfgs[0].id));
+        } else {
+          // Reconcile any OCR/draft manufacturer name that lacks a real server ID
+          setManufacturerName((currentName) => {
+            if (currentName.trim()) {
+              const matched = loadedMfgs.find(
+                (m) => m.name.trim().toLowerCase() === currentName.trim().toLowerCase(),
+              );
+              if (matched) {
+                setManufacturerId((prevId) => prevId ?? matched.id);
+              }
+            }
+            return currentName;
+          });
         }
       }
       if (mrRes.status === 'fulfilled' && Array.isArray(mrRes.value?.mrs) && mrRes.value.mrs.length > 0) {
         setMrs(mrRes.value.mrs);
       }
       if (saltRes.status === 'fulfilled' && Array.isArray(saltRes.value?.salts) && saltRes.value.salts.length > 0) {
-        setSalts(saltRes.value.salts);
-        if (mode === 'create') {
-          setSaltRows([
-            { id: 'salt-row-1', saltId: saltRes.value.salts[0].id, name: saltRes.value.salts[0].name, amount: '500', unit: 'MG' },
-          ]);
+        const loadedSalts = saltRes.value.salts;
+        setSalts(loadedSalts);
+        if (isCreatePristine) {
+          setSaltRows((prev) => {
+            const hasExistingInput = prev.some((r) => r.name.trim() || r.amount.trim());
+            if (hasExistingInput) return prev;
+            return [
+              { id: 'salt-row-1', saltId: loadedSalts[0].id, name: loadedSalts[0].name, amount: '500', unit: 'MG' },
+            ];
+          });
+        } else {
+          // Reconcile any OCR/draft salt rows that lack a real server saltId
+          setSaltRows((prev) =>
+            prev.map((row) => {
+              if (row.saltId || !row.name.trim()) return row;
+              const matched = loadedSalts.find(
+                (s) => s.name.trim().toLowerCase() === row.name.trim().toLowerCase(),
+              );
+              return matched ? { ...row, saltId: matched.id } : row;
+            }),
+          );
         }
       }
 
       if (mode === 'edit' && medicineId) {
-        let med: PublicMedicine | null = null;
-        try {
-          const medicineRes = await apiClient.get<{ medicine: PublicMedicine }>(`/medicines/${medicineId}`);
-          if (medicineRes && medicineRes.medicine) {
-            med = medicineRes.medicine;
-          }
-        } catch {
-          // Check fallback sample medicines
-          if (SAMPLE_MEDICINES[medicineId]) {
-            med = SAMPLE_MEDICINES[medicineId];
-          }
-        }
-
-        if (!med && SAMPLE_MEDICINES[medicineId]) {
-          med = SAMPLE_MEDICINES[medicineId];
-        }
+        const medicineRes = await apiClient.get<{ medicine: PublicMedicine }>(`/medicines/${medicineId}`);
+        if (!isMountedRef.current) return;
+        const med = medicineRes?.medicine ?? null;
 
         if (!med) {
           throw new Error('Medicine record not found');
@@ -866,6 +766,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               `/compositions/${med.composition.id}`,
             );
             if (
+              isMountedRef.current &&
               compRes &&
               compRes.composition &&
               Array.isArray(compRes.composition.compositionSalts) &&
@@ -891,8 +792,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           const commRes = await apiClient.get<{ commercialDetails: PublicCommercialDetails }>(
             `/medicines/${medicineId}/commercial-details`,
           );
-          if (commRes && commRes.commercialDetails) {
+          if (isMountedRef.current && commRes && commRes.commercialDetails) {
             const cd = commRes.commercialDetails;
+            commercialDetailsLoadedRef.current = true;
             if (cd.purchaseRate !== undefined && cd.purchaseRate !== null) {
               setPurchaseRate(String(cd.purchaseRate));
             }
@@ -917,7 +819,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             }
           }
         } catch {
-          // Commercial details are admin-only; ignore 403/errors for staff
+          // Commercial details may be missing (404) or transiently unreachable;
+          // commercialDetailsLoadedRef stays false so edit PATCH will NOT overwrite existing values with 0/null.
         }
       }
     } catch (err) {
@@ -1055,11 +958,32 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
   // Image Picker Handlers
   const [scannerError, setScannerError] = useState<string | null>(null);
+  const [aiConsentGranted, setAiConsentGranted] = useState(false);
+  const [isRunningAiExtraction, setIsRunningAiExtraction] = useState(false);
+  const [assistedExtractionResult, setAssistedExtractionResult] =
+    useState<AssistedOcrExecutionResult | null>(null);
+  const aiOcrEnabled = isAiOcrEnabled();
   const ocrAbortControllerRef = useRef<AbortController | null>(null);
+  const isScanningOcrRef = useRef(false);
+  const scannedPhotosRef = useRef<ScannedPhoto[]>([]);
+  const selectedImageUriRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    scannedPhotosRef.current = scannedPhotos;
+  }, [scannedPhotos]);
+
+  useEffect(() => {
+    selectedImageUriRef.current = selectedImage?.uri ?? null;
+  }, [selectedImage]);
 
   useEffect(() => {
     return () => {
       ocrAbortControllerRef.current?.abort();
+      const preserved = new Set<string>();
+      if (selectedImageUriRef.current) {
+        preserved.add(selectedImageUriRef.current);
+      }
+      ocrService.cleanupTemporaryOcrFiles(scannedPhotosRef.current, preserved);
     };
   }, []);
 
@@ -1107,6 +1031,23 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
       if (result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
+        const mime = (asset.mimeType || 'image/jpeg').toLowerCase();
+        const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+        if (!allowedMimes.includes(mime)) {
+          setFieldErrors((prev) => ({
+            ...prev,
+            image: 'Unsupported image format. Please select a JPG, PNG, or WEBP image.',
+          }));
+          return;
+        }
+        if (typeof asset.fileSize === 'number' && asset.fileSize > 10 * 1024 * 1024) {
+          setFieldErrors((prev) => ({
+            ...prev,
+            image: 'Image exceeds the maximum allowed size of 10 MB.',
+          }));
+          return;
+        }
+        markDirty();
         setSelectedImage({
           uri: asset.uri,
           base64: asset.base64 || null,
@@ -1132,30 +1073,66 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     setExistingImageUrl(null);
   };
 
-  // Feature 3: Photo Scanner Handlers
+  // Feature 3: Photo Scanner Handlers (Phase 1: On-Device ML Kit Text Recognition)
+  const cleanupScannerTempFiles = (photos: readonly ScannedPhoto[]) => {
+    const preserved = new Set<string>();
+    if (selectedImage?.uri) {
+      preserved.add(selectedImage.uri);
+    }
+    ocrService.cleanupTemporaryOcrFiles(photos, preserved);
+  };
+
   const handleOpenScanner = () => {
+    cleanupScannerTempFiles(scannedPhotosRef.current);
     setScannerError(null);
+    setOcrRecognitionResult(null);
+    setAssistedExtractionResult(null);
+    setAiConsentGranted(false);
+    setIsRunningAiExtraction(false);
     setScannedPhotos([]);
     setShowScannerModal(true);
   };
 
   const handleCloseScanner = () => {
-    if (isScanningOcr) return;
+    if (isScanningOcr || isScanningOcrRef.current) return;
+    cleanupScannerTempFiles(scannedPhotosRef.current);
     setScannerError(null);
+    setOcrRecognitionResult(null);
+    setAssistedExtractionResult(null);
+    setAiConsentGranted(false);
+    setIsRunningAiExtraction(false);
     setScannedPhotos([]);
     setShowScannerModal(false);
+  };
+
+  const handleRetryOcrScan = () => {
+    if (isScanningOcr || isScanningOcrRef.current) return;
+    cleanupScannerTempFiles(scannedPhotosRef.current);
+    setScannerError(null);
+    setOcrRecognitionResult(null);
+    setAssistedExtractionResult(null);
+    setAiConsentGranted(false);
+    setIsRunningAiExtraction(false);
+    setScannedPhotos([]);
   };
 
   const handleCancelOcrScan = () => {
     ocrAbortControllerRef.current?.abort();
     ocrAbortControllerRef.current = null;
+    isScanningOcrRef.current = false;
+    cleanupScannerTempFiles(scannedPhotosRef.current);
     setIsScanningOcr(false);
+    setIsRunningAiExtraction(false);
     setScannerError(null);
+    setOcrRecognitionResult(null);
+    setAssistedExtractionResult(null);
+    setAiConsentGranted(false);
     setScannedPhotos([]);
     setShowScannerModal(false);
   };
 
   const handleCaptureScannerPhoto = async (source: 'camera' | 'library') => {
+    if (isScanningOcr || isScanningOcrRef.current) return;
     try {
       setScannerError(null);
       let result: ImagePicker.ImagePickerResult;
@@ -1176,7 +1153,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         }
         result = await ImagePicker.launchCameraAsync({
           quality: 0.8,
-          base64: true,
+          base64: false,
           allowsEditing: false,
         });
       } else {
@@ -1196,29 +1173,33 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         }
         result = await ImagePicker.launchImageLibraryAsync({
           quality: 0.8,
-          base64: true,
+          base64: false,
           allowsEditing: false,
         });
       }
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
-        const count = scannedPhotos.length;
-        const label =
-          count === 0
-            ? 'Front Packaging'
-            : count === 1
-              ? 'Back / Composition'
-              : 'Side Flap / MRP & Batch';
-
-        setScannedPhotos((prev) => [
-          ...prev,
-          {
-            uri: asset.uri,
-            base64: asset.base64 || null,
-            label,
-          },
-        ]);
+        setOcrRecognitionResult(null);
+        setScannedPhotos((prev) => {
+          const count = prev.length;
+          const label =
+            count === 0
+              ? 'Front Packaging'
+              : count === 1
+                ? 'Back / Composition'
+                : 'Side Flap / MRP & Batch';
+          return [
+            ...prev,
+            {
+              uri: asset.uri,
+              label,
+              mimeType: asset.mimeType ?? null,
+              fileName: asset.fileName ?? null,
+              isTemporary: source === 'camera',
+            },
+          ];
+        });
       }
     } catch (err) {
       console.warn('Scanner capture error:', err);
@@ -1227,21 +1208,33 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   };
 
   const handleRemoveScannedPhoto = (index: number) => {
-    if (isScanningOcr) return;
-    setScannedPhotos((prev) => prev.filter((_, idx) => idx !== index));
+    if (isScanningOcr || isScanningOcrRef.current) return;
+    setScannedPhotos((prev) => {
+      const removed = prev[index];
+      if (removed) {
+        cleanupScannerTempFiles([removed]);
+      }
+      return prev.filter((_, idx) => idx !== index);
+    });
   };
 
   const handleProcessScannedPhotos = async () => {
-    if (scannedPhotos.length === 0 || isScanningOcr) return;
+    if (scannedPhotos.length === 0 || isScanningOcr || isScanningOcrRef.current) return;
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     ocrAbortControllerRef.current = controller;
+    isScanningOcrRef.current = true;
+    const photosSnapshot = [...scannedPhotos];
+    const consentSnapshot = aiConsentGranted;
 
     try {
       setScannerError(null);
+      setOcrRecognitionResult(null);
+      setAssistedExtractionResult(null);
       setIsScanningOcr(true);
-      const ocrResult = await ocrService.scanMedicinePhotos(
-        scannedPhotos,
+
+      const recognition = await ocrService.recognizeTextFromImages(
+        photosSnapshot,
         controller ? { signal: controller.signal } : undefined,
       );
 
@@ -1250,144 +1243,185 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         return;
       }
 
-      const ext = ocrResult.extracted || {};
+      const localParsed = ocrService.parseRecognitionResult(recognition);
 
-      // If no text/fields were extracted, do not corrupt existing form state or claim success
-      if (!ocrResult.fieldsExtractedCount || ocrResult.fieldsExtractedCount <= 0) {
-        setShowScannerModal(false);
-        setScannedPhotos([]);
-        setScanFeedback({
-          type: 'warning',
-          message:
-            'No packaging details could be extracted from the selected photos. Existing form fields were left unchanged—please review and enter details manually.',
-        });
-        return;
-      }
+      // Preserve local OCR output immediately before any opt-in AI request begins
+      const initialFallbackReason = aiOcrEnabled
+        ? consentSnapshot
+          ? null
+          : 'CONSENT_NOT_GRANTED'
+        : 'AI_DISABLED';
+      const initialReconciled = ocrService.reconcileResults(localParsed, null, {
+        aiStatus: 'SKIPPED',
+        aiUnavailableReason: initialFallbackReason,
+      });
 
-      markDirty();
+      let finalExecutionResult: AssistedOcrExecutionResult = {
+        source: 'ON_DEVICE_OCR',
+        fallbackUsed: false,
+        fallbackReason: initialFallbackReason,
+        fallbackMessage: null,
+        photos: photosSnapshot,
+        recognition,
+        localParsed,
+        aiResponse: null,
+        effectiveParsed: localParsed,
+        reconciled: initialReconciled,
+        aiAttempts: 0,
+      };
 
-      // 1. Medicine Name
-      if (ext.name) {
-        setName(ext.name);
-        if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: '' }));
-      }
+      setOcrRecognitionResult(recognition);
+      setAssistedExtractionResult(finalExecutionResult);
 
-      // 2. Manufacturer
-      if (ext.manufacturer) {
-        setManufacturerName(ext.manufacturer);
-        const match = manufacturers.find(
-          (m) => m.name.toLowerCase() === ext.manufacturer!.toLowerCase(),
-        );
-        setManufacturerId(match ? match.id : null);
-        if (fieldErrors.manufacturer) setFieldErrors((p) => ({ ...p, manufacturer: '' }));
-      }
-
-      // 3. MRP
-      if (ext.mrp) {
-        setMrp(ext.mrp);
-        if (fieldErrors.mrp) setFieldErrors((p) => ({ ...p, mrp: '' }));
-      }
-
-      // 4. Batch Number
-      if (ext.batchNumber) {
-        setBatchNumber(ext.batchNumber);
-      }
-
-      // 5. Manufacturing Date
-      if (ext.manufacturingDate) {
-        setManufacturingDate(ext.manufacturingDate);
-      }
-
-      // 6. Expiry Date
-      if (ext.expiryDate) {
-        setExpiryDate(ext.expiryDate);
-      }
-
-      // 7. Form
-      if (ext.form) {
-        const matchedForm = MEDICINE_FORM_OPTIONS.find(
-          (o) => o.value === ext.form,
-        );
-        if (matchedForm) {
-          setForm(matchedForm.value);
-        }
-      }
-
-      // 8. Pack Quantity & Pack Unit
-      if (ext.packQuantity) {
-        setPackQuantity(ext.packQuantity);
-      }
-      if (ext.packUnit) {
-        const matchedUnit = PACK_UNIT_OPTIONS.find(
-          (o) => o.value === ext.packUnit,
-        );
-        if (matchedUnit) {
-          setPackUnit(matchedUnit.value);
-        }
-      }
-
-      // 9. Salts
-      if (ext.salts && ext.salts.length > 0) {
-        const newSaltRows: FormSaltRow[] = ext.salts.map((s, idx) => {
-          const matchedMasterSalt = salts.find(
-            (ms) => ms.name.toLowerCase() === s.name.toLowerCase(),
+      if (aiOcrEnabled && consentSnapshot) {
+        setIsRunningAiExtraction(true);
+        try {
+          const assistedResult = await ocrService.extractAssistedWithFallback(
+            photosSnapshot,
+            recognition,
+            localParsed,
+            {
+              aiEnabled: true,
+              consentGranted: true,
+              signal: controller?.signal,
+            },
           );
-          return {
-            id: `salt-row-${idx + 1}`,
-            saltId: matchedMasterSalt ? matchedMasterSalt.id : '',
-            name: matchedMasterSalt ? matchedMasterSalt.name : s.name,
-            amount: s.amount,
-            unit: (s.unit as CompositionSaltUnit) || 'MG',
-          };
-        });
-        saltCounterRef.current = Math.max(saltCounterRef.current, newSaltRows.length);
-        setSaltRows(newSaltRows);
+
+          if (controller?.signal.aborted) {
+            return;
+          }
+
+          finalExecutionResult = assistedResult;
+          setAssistedExtractionResult(assistedResult);
+        } finally {
+          setIsRunningAiExtraction(false);
+          // Require explicit consent again for each subsequent AI-assisted extraction operation
+          setAiConsentGranted(false);
+        }
       }
 
-      // 10. Automatically select first photo as packaging preview image if not already selected
-      if (scannedPhotos[0] && !selectedImage) {
-        setSelectedImage({
-          uri: scannedPhotos[0].uri,
-          base64: scannedPhotos[0].base64 || null,
-          mimeType: 'image/jpeg',
-          fileName: `packaging-scan-${Date.now()}.jpg`,
-          fileSize: null,
-          width: null,
-          height: null,
-        });
-      }
-
-      setShowScannerModal(false);
-      setScannedPhotos([]);
-
-      if (ocrResult.conflicts && ocrResult.conflicts.length > 0) {
-        setScanFeedback({
-          type: 'warning',
-          message: 'Packaging details extracted with potential discrepancies to verify.',
-          conflicts: ocrResult.conflicts.map((c) => c.message),
-        });
-      } else {
-        setScanFeedback({
-          type: 'success',
-          message: `Form successfully populated from ${ocrResult.photosProcessed} packaging ${ocrResult.photosProcessed === 1 ? 'photo' : 'photos'}! Review fields below before saving.`,
-        });
-      }
-    } catch (err) {
       if (controller?.signal.aborted) {
         return;
       }
-      console.warn('OCR scan processing error:', err);
+
+      // Mandatory Phase E workflow: transition immediately to the dedicated OCR Review Screen.
+      // Never populate MedicineForm directly with unreviewed extraction values.
+      const sessionId = createOcrReviewSession(finalExecutionResult);
+      setActiveOcrSessionId(sessionId);
+      activeOcrSessionIdRef.current = sessionId;
+      setShowScannerModal(false);
+      navigation.navigate('OcrReview', {
+        sessionId,
+        ...(returnDealParams ? { returnDealParams: true } : {}),
+      });
+    } catch (err) {
+      if (
+        controller?.signal.aborted ||
+        (err instanceof OcrServiceError && err.code === 'SCAN_CANCELLED')
+      ) {
+        return;
+      }
+      console.warn('On-device OCR recognition error:', err);
       const errMessage =
-        err instanceof ApiError && err.code === 'REQUEST_TIMEOUT'
-          ? 'Scanning timed out. Please try again or enter details manually.'
-          : 'Failed to process medicine packaging photos. Please enter manually or try again.';
+        err instanceof OcrServiceError
+          ? err.userMessage
+          : 'Failed to recognize text from the selected photos. Please try again or enter details manually.';
       setScannerError(errMessage);
     } finally {
       if (ocrAbortControllerRef.current === controller) {
         ocrAbortControllerRef.current = null;
       }
+      isScanningOcrRef.current = false;
       setIsScanningOcr(false);
+      setIsRunningAiExtraction(false);
     }
+  };
+
+  // Apply pharmacist-confirmed OCR review values when returning via Confirm & Continue
+  const applyConfirmedReviewSession = useCallback(
+    (sessionIdToApply: string | null | undefined) => {
+      if (mode !== 'create' || !sessionIdToApply) return;
+      const session = getOcrReviewSession(sessionIdToApply);
+      if (!session?.confirmedResult) return;
+      if (session.lastAppliedConfirmedAt === session.confirmedResult.confirmedAt) {
+        return;
+      }
+
+      const mapped = mapConfirmedReviewToMedicineFormValues(session.confirmedResult, {
+        existingSalts: salts,
+        existingManufacturers: manufacturers,
+        isAdmin,
+      });
+
+      // Explicitly clear unpopulated OCR-mapped fields so stale drafts or defaults never survive
+      setName(mapped.name ?? '');
+      if (mapped.form !== undefined) {
+        setForm(mapped.form);
+      }
+      if (mapped.saltRows && mapped.saltRows.length > 0) {
+        setSaltRows(mapped.saltRows);
+      } else {
+        setSaltRows([createEmptySaltRow('salt-row-1')]);
+      }
+      if (mapped.packQuantity !== undefined) {
+        setPackQuantity(mapped.packQuantity);
+      }
+      if (mapped.packUnit !== undefined) {
+        setPackUnit(mapped.packUnit);
+      }
+      setManufacturerName(mapped.manufacturerName ?? '');
+      setManufacturerId(mapped.manufacturerId ?? null);
+      setBatchNumber(mapped.batchNumber ?? '');
+      setManufacturingDate(mapped.manufacturingDate ?? '');
+      setExpiryDate(mapped.expiryDate ?? '');
+      if (isAdmin) {
+        setMrp(mapped.mrp ?? '');
+      }
+
+      setActiveOcrSessionId(sessionIdToApply);
+      activeOcrSessionIdRef.current = sessionIdToApply;
+      isOcrOriginatedRef.current = true;
+      setIsOcrOriginatedDraft(true);
+      isDirtyRef.current = true;
+      setIsDirty(true);
+      setFieldErrors({});
+      setScanFeedback({
+        type: 'success',
+        message:
+          mapped.populatedFieldLabels.length > 0
+            ? `Reviewed OCR values applied (${mapped.populatedFieldLabels.join(', ')}). Verify and save when ready.`
+            : 'OCR review completed. Enter remaining fields below and save when ready.',
+      });
+
+      markOcrReviewSessionApplied(sessionIdToApply, session.confirmedResult.confirmedAt);
+    },
+    [mode, salts, manufacturers, isAdmin],
+  );
+
+  useEffect(() => {
+    const candidateSessionId = ocrReviewSessionId ?? activeOcrSessionId;
+    if (candidateSessionId) {
+      applyConfirmedReviewSession(candidateSessionId);
+    }
+  }, [ocrReviewSessionId, activeOcrSessionId, applyConfirmedReviewSession]);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener?.('focus', () => {
+      const candidateSessionId = ocrReviewSessionId ?? activeOcrSessionIdRef.current;
+      if (candidateSessionId) {
+        applyConfirmedReviewSession(candidateSessionId);
+      }
+    });
+    return unsubscribe;
+  }, [navigation, ocrReviewSessionId, applyConfirmedReviewSession]);
+
+  const handleReturnToOcrReview = () => {
+    const sessionId = activeOcrSessionId ?? ocrReviewSessionId;
+    if (!sessionId) return;
+    navigation.navigate('OcrReview', {
+      sessionId,
+      ...(returnDealParams ? { returnDealParams: true } : {}),
+    });
   };
 
   // Dynamic Composition Summary Preview
@@ -1423,9 +1457,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     }
 
     const qtyStr = String(packQuantity || '').trim();
-    const qty = parseFloat(qtyStr);
-    if (!qtyStr || isNaN(qty) || qty <= 0) {
-      errors.packQuantity = 'Pack quantity must be a positive number';
+    const qtyResult = parseStrictDecimal(qtyStr, { allowZero: false, max: 99999999.99, maxDecimals: 2 });
+    if (!qtyResult.valid) {
+      errors.packQuantity = 'Pack quantity must be a positive number (max 2 decimals)';
     }
 
     if (!packUnit) {
@@ -1441,8 +1475,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         const row = saltRows[i];
         const hasName = Boolean(String(row.name || '').trim());
         const amtStr = String(row.amount || '').trim();
-        const amt = parseFloat(amtStr);
-        const hasValidAmt = Boolean(amtStr && !isNaN(amt) && amt > 0);
+        const amtResult = parseStrictDecimal(amtStr, { min: 0.001, max: 9999999.999, maxDecimals: 3 });
+        const hasValidAmt = amtResult.valid;
 
         if (!hasName) {
           errors[`salt-${i}`] = 'Salt name is required';
@@ -1462,7 +1496,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
       // Check for duplicate salts by entered name
       const enteredSaltNames = saltRows
-        .map((r) => r.name.trim().toLowerCase())
+        .map((r) => r.name.trim().replace(/\s+/g, ' ').toLowerCase())
         .filter(Boolean);
       if (new Set(enteredSaltNames).size !== enteredSaltNames.length) {
         errors.salts = 'Duplicate salts entered. Each salt in the composition must be unique.';
@@ -1470,51 +1504,81 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     }
 
     // Validate Commercial Details
-    const mrpStr = String(mrp || '').trim();
-    const mrpValue = parseFloat(mrpStr);
-    if (!mrpStr || isNaN(mrpValue) || mrpValue < 0) {
-      errors.mrp = 'MRP is required and must be 0 or greater';
-    }
+    const shouldValidateCommercial =
+      mode === 'create' || commercialDetailsLoadedRef.current || commercialDetailsDirtyRef.current;
 
-    const prStr = String(purchaseRate || '').trim();
-    if (prStr) {
-      const prValue = parseFloat(prStr);
-      if (isNaN(prValue) || prValue < 0) {
-        errors.purchaseRate = 'Purchase rate must be 0 or greater';
+    if (shouldValidateCommercial) {
+      const mrpStr = String(mrp || '').trim();
+      const mrpResult = parseStrictDecimal(mrpStr, { min: 0, max: 9999999999.99, maxDecimals: 2 });
+      if (!mrpResult.valid) {
+        errors.mrp = mrpStr
+          ? `MRP must be 0 or greater with at most 2 decimal places`
+          : 'MRP is required and must be 0 or greater';
       }
-    }
 
-    const discStr = String(discountPercent || '').trim();
-    if (discStr) {
-      const disc = parseFloat(discStr);
-      if (isNaN(disc) || disc < 0 || disc > 100) {
-        errors.discountPercent = 'Discount must be between 0% and 100%';
+      const prStr = String(purchaseRate || '').trim();
+      if (prStr) {
+        const prResult = parseStrictDecimal(prStr, { min: 0, max: 9999999999.99, maxDecimals: 2 });
+        if (!prResult.valid) {
+          errors.purchaseRate = 'Purchase rate must be 0 or greater (max 2 decimals)';
+        }
       }
-    }
 
-    const gstStr = String(gstPercent || '').trim();
-    if (gstStr) {
-      const gstVal = parseFloat(gstStr);
-      if (isNaN(gstVal) || gstVal < 0 || gstVal > 100) {
-        errors.gstPercent = 'GST must be between 0% and 100%';
+      const discStr = String(discountPercent || '').trim();
+      if (discStr) {
+        const discResult = parseStrictDecimal(discStr, { min: 0, max: 100, maxDecimals: 2 });
+        if (!discResult.valid) {
+          errors.discountPercent = 'Discount must be between 0% and 100% (max 2 decimals)';
+        }
+      }
+
+      const gstStr = String(gstPercent || '').trim();
+      if (gstStr) {
+        const gstResult = parseStrictDecimal(gstStr, { min: 0, max: 100, maxDecimals: 2 });
+        if (!gstResult.valid) {
+          errors.gstPercent = 'GST must be between 0% and 100% (max 2 decimals)';
+        }
       }
     }
 
     // Validate First Batch in Create Mode
     if (mode === 'create') {
+      const batchStr = String(batchNumber || '').trim();
       const expStr = String(expiryDate || '').trim();
       const mfgStrDate = String(manufacturingDate || '').trim();
-      if (expStr) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(expStr)) {
-          errors.expiryDate = 'Expiry date must use YYYY-MM-DD format';
+      const isOcrOriginated = Boolean(
+        activeOcrSessionId || ocrReviewSessionId || isOcrOriginatedDraft || isOcrOriginatedRef.current,
+      );
+      const hasAnyBatchInput = Boolean(batchStr || expStr || mfgStrDate);
+
+      // Phase G safety guard: never allow unreadable/missing OCR fields to silently fall back
+      // to fabricated default placeholders ('BATCH-2026-001' / '2028-12-31').
+      if (isOcrOriginated && !batchStr) {
+        errors.batchNumber =
+          'Batch number is required for scanned medicines; enter it manually before saving';
+      }
+      if (isOcrOriginated && !expStr) {
+        errors.expiryDate =
+          'Expiry date is required for scanned medicines; unreadable dates cannot use a default placeholder';
+      }
+
+      // If user starts entering batch details manually, require both batchNumber and expiryDate
+      if (!isOcrOriginated && hasAnyBatchInput) {
+        if (!batchStr) {
+          errors.batchNumber = 'Batch number is required when entering batch dates';
+        }
+        if (!expStr) {
+          errors.expiryDate = 'Expiry date is required when entering batch details';
         }
       }
-      if (mfgStrDate) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(mfgStrDate)) {
-          errors.manufacturingDate = 'Manufacturing date must use YYYY-MM-DD format';
-        }
+
+      if (expStr && !isValidIsoCalendarDate(expStr)) {
+        errors.expiryDate = 'Expiry date must be a valid YYYY-MM-DD calendar date';
       }
-      if (expStr && mfgStrDate && expStr <= mfgStrDate) {
+      if (mfgStrDate && !isValidIsoCalendarDate(mfgStrDate)) {
+        errors.manufacturingDate = 'Manufacturing date must be a valid YYYY-MM-DD calendar date';
+      }
+      if (expStr && mfgStrDate && isValidIsoCalendarDate(expStr) && isValidIsoCalendarDate(mfgStrDate) && expStr <= mfgStrDate) {
         errors.expiryDate = 'Expiry date must be after manufacturing date';
       }
     }
@@ -1525,6 +1589,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
   // Submission Handler
   const handleSubmit = async () => {
+    if (isSubmittingRef.current) return;
+
     setGeneralError(null);
     setSuccessMessage(null);
 
@@ -1533,6 +1599,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
 
     let newlyUploadedKey: string | undefined;
@@ -1558,24 +1625,61 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         finalImageUrl = null;
       }
 
-      const firstBatchObj = mode === 'create' ? {
-        batchNumber: batchNumber.trim() || 'BATCH-2026-001',
-        manufacturingDate: manufacturingDate.trim() || null,
-        expiryDate: expiryDate.trim() || '2028-12-31',
-        commercialDetails: {
-          mrp: parseFloat(mrp),
-          purchaseRate: purchaseRate.trim() ? parseFloat(purchaseRate) : 0,
-          discountPercent: discountPercent.trim() ? parseFloat(discountPercent) : 0,
-          gstPercent: gstPercent.trim() ? parseFloat(gstPercent) : 0,
-          scheme: scheme.trim() ? { description: scheme.trim() } : null,
-          privateNotes: privateNotes.trim() || null,
-        },
-      } : undefined;
+      const hasExplicitFirstBatch =
+        mode === 'create' && Boolean(batchNumber.trim() && expiryDate.trim());
+
+      const createCommercialPayload = {
+        mrp: Number(mrp.trim()),
+        purchaseRate: purchaseRate.trim() ? Number(purchaseRate.trim()) : 0,
+        discountPercent: discountPercent.trim() ? Number(discountPercent.trim()) : 0,
+        gstPercent: gstPercent.trim() ? Number(gstPercent.trim()) : 0,
+        scheme: scheme.trim() ? { description: scheme.trim() } : null,
+        privateNotes: privateNotes.trim() || null,
+      };
+
+      const firstBatchObj = hasExplicitFirstBatch
+        ? {
+            batchNumber: batchNumber.trim(),
+            manufacturingDate: manufacturingDate.trim() || null,
+            expiryDate: expiryDate.trim(),
+            commercialDetails: createCommercialPayload,
+          }
+        : undefined;
+
+      const shouldIncludeCommercialInEdit =
+        mode === 'edit' && (commercialDetailsLoadedRef.current || commercialDetailsDirtyRef.current);
+
+      const editCommercialPayload = shouldIncludeCommercialInEdit
+        ? {
+            ...(mrp.trim() ? { mrp: Number(mrp.trim()) } : {}),
+            ...(purchaseRate.trim()
+              ? { purchaseRate: Number(purchaseRate.trim()) }
+              : commercialDetailsLoadedRef.current
+                ? { purchaseRate: 0 }
+                : {}),
+            ...(discountPercent.trim()
+              ? { discountPercent: Number(discountPercent.trim()) }
+              : commercialDetailsLoadedRef.current
+                ? { discountPercent: 0 }
+                : {}),
+            ...(gstPercent.trim()
+              ? { gstPercent: Number(gstPercent.trim()) }
+              : commercialDetailsLoadedRef.current
+                ? { gstPercent: 0 }
+                : {}),
+            ...(commercialDetailsLoadedRef.current || scheme.trim()
+              ? { scheme: scheme.trim() ? { description: scheme.trim() } : null }
+              : {}),
+            ...(commercialDetailsLoadedRef.current || privateNotes.trim()
+              ? { privateNotes: privateNotes.trim() || null }
+              : {}),
+          }
+        : undefined;
 
       const payload = {
         name: name.trim(),
         form: form!,
-        packQuantity: parseFloat(packQuantity),
+        packQuantity: Number(packQuantity.trim()),
         packUnit: packUnit!,
         shortDescription: shortDescription.trim() || null,
         imageUrl: finalImageUrl,
@@ -1592,18 +1696,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         salts: saltRows.map((s) => ({
           saltId: s.saltId || undefined,
           name: s.name.trim(),
-          amount: parseFloat(s.amount),
+          amount: Number(s.amount.trim()),
           unit: s.unit,
         })),
         ...(firstBatchObj ? { firstBatch: firstBatchObj } : {}),
-        commercialDetails: {
-          mrp: parseFloat(mrp),
-          purchaseRate: purchaseRate.trim() ? parseFloat(purchaseRate) : 0,
-          discountPercent: discountPercent.trim() ? parseFloat(discountPercent) : 0,
-          gstPercent: gstPercent.trim() ? parseFloat(gstPercent) : 0,
-          scheme: scheme.trim() ? { description: scheme.trim() } : null,
-          privateNotes: privateNotes.trim() || null,
-        },
+        ...(mode === 'create'
+          ? { commercialDetails: createCommercialPayload }
+          : editCommercialPayload && Object.keys(editCommercialPayload).length > 0
+            ? { commercialDetails: editCommercialPayload }
+            : {}),
       };
 
       let resultMedicine: PublicMedicine;
@@ -1613,7 +1714,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         resultMedicine = response.medicine;
         setSuccessMessage(`"${resultMedicine.name}" created successfully!`);
         await storage.clearMedicineDraft();
+        if (activeOcrSessionIdRef.current) {
+          deleteOcrReviewSession(activeOcrSessionIdRef.current);
+          activeOcrSessionIdRef.current = null;
+          setActiveOcrSessionId(null);
+        }
+        isDraftRestoredRef.current = false;
         setIsDraftRestored(false);
+        isOcrOriginatedRef.current = false;
+        setIsOcrOriginatedDraft(false);
       } else {
         const response = await apiClient.patch<{ medicine: PublicMedicine }>(
           `/medicines/${medicineId}`,
@@ -1623,7 +1732,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         setSuccessMessage(`"${resultMedicine.name}" updated successfully!`);
       }
 
+      isDirtyRef.current = false;
       setIsDirty(false);
+      commercialDetailsDirtyRef.current = false;
 
       if (onSuccess) {
         onSuccess(resultMedicine);
@@ -1664,6 +1775,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         setGeneralError(msg);
       }
     } finally {
+      isSubmittingRef.current = false;
       if (isMountedRef.current) {
         setIsSubmitting(false);
       }
@@ -1695,8 +1807,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       if (err instanceof ApiError || apiCode) {
         if (apiCode === 'MEDICINE_NOT_FOUND' || (err as ApiError).statusCode === 404) {
           setGeneralError('Medicine was not found or has already been deleted.');
-          setTimeout(() => {
-            navigation.navigate('Medicines');
+          navTimeoutRef.current = setTimeout(() => {
+            if (isMountedRef.current) {
+              navigation.navigate('Medicines');
+            }
           }, 1200);
         } else if (apiCode === 'FORBIDDEN' || (err as ApiError).statusCode === 403) {
           setGeneralError('You do not have permission to delete this medicine.');
@@ -1885,6 +1999,16 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                 ))}
               </View>
             ) : null}
+            {activeOcrSessionId ? (
+              <TouchableOpacity
+                onPress={handleReturnToOcrReview}
+                style={styles.returnToReviewBtn}
+                testID="btn-return-to-ocr-review"
+              >
+                <Icon name="edit" size={13} color={colors.primaryDark} />
+                <Text style={styles.returnToReviewBtnText}>Return to OCR Review</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
           <TouchableOpacity
             onPress={() => setScanFeedback(null)}
@@ -1904,6 +2028,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               placeholder="e.g. Paracetamol 500mg Tablet"
               value={name}
               onChangeText={(val) => {
+                markDirty();
                 setName(val);
                 if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: '' }));
               }}
@@ -1919,6 +2044,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               options={MEDICINE_FORM_OPTIONS}
               selectedValue={form}
               onSelect={(val) => {
+                markDirty();
                 setForm(val);
                 setOpenDropdown(null);
                 if (fieldErrors.form) setFieldErrors((p) => ({ ...p, form: '' }));
@@ -2006,7 +2132,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             <TextInput
               placeholder="e.g. Analgesic / Antipyretic"
               value={shortDescription}
-              onChangeText={setShortDescription}
+              onChangeText={(val) => {
+                markDirty();
+                setShortDescription(val);
+              }}
               testID="input-short-description"
               editable={!isSubmitting}
             />
@@ -2017,6 +2146,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               placeholder="e.g. 8901234567890"
               value={barcode}
               onChangeText={(val) => {
+                markDirty();
                 setBarcode(val);
                 if (fieldErrors.barcode) setFieldErrors((p) => ({ ...p, barcode: '' }));
               }}
@@ -2184,6 +2314,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   placeholder="e.g. 10"
                   value={packQuantity}
                   onChangeText={(val) => {
+                    markDirty();
                     setPackQuantity(val);
                     if (fieldErrors.packQuantity) setFieldErrors((p) => ({ ...p, packQuantity: '' }));
                   }}
@@ -2201,6 +2332,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                 options={PACK_UNIT_OPTIONS}
                 selectedValue={packUnit}
                 onSelect={(val) => {
+                  markDirty();
                   setPackUnit(val);
                   setOpenDropdown(null);
                   if (fieldErrors.packUnit) setFieldErrors((p) => ({ ...p, packUnit: '' }));
@@ -2225,7 +2357,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             <TextInput
               placeholder="e.g. Pain relief, fever reduction, arthritis symptom management"
               value={uses}
-              onChangeText={setUses}
+              onChangeText={(val) => {
+                markDirty();
+                setUses(val);
+              }}
               multiline
               numberOfLines={2}
               testID="input-uses"
@@ -2240,6 +2375,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               options={AGE_GROUP_OPTIONS}
               selectedValue={recommendedAgeGroup}
               onSelect={(val) => {
+                markDirty();
                 setRecommendedAgeGroup(val || 'Adults');
                 setOpenDropdown(null);
               }}
@@ -2255,7 +2391,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             <TextInput
               placeholder="e.g. 1 tablet twice daily after meals or as directed by physician"
               value={directions}
-              onChangeText={setDirections}
+              onChangeText={(val) => {
+                markDirty();
+                setDirections(val);
+              }}
               multiline
               numberOfLines={2}
               testID="input-directions"
@@ -2267,7 +2406,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             <TextInput
               placeholder="e.g. Do not exceed recommended dose. Consult physician if pregnant."
               value={warnings}
-              onChangeText={setWarnings}
+              onChangeText={(val) => {
+                markDirty();
+                setWarnings(val);
+              }}
               multiline
               numberOfLines={2}
               testID="input-warnings"
@@ -2279,7 +2421,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             <TextInput
               placeholder="e.g. Store below 25°C in a dry place protected from light"
               value={storageInstructions}
-              onChangeText={setStorageInstructions}
+              onChangeText={(val) => {
+                markDirty();
+                setStorageInstructions(val);
+              }}
               testID="input-storage"
               editable={!isSubmitting}
             />
@@ -2294,7 +2439,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   styles.rxOption,
                   !prescriptionRequired && styles.rxOptionActiveOTC,
                 ]}
-                onPress={() => setPrescriptionRequired(false)}
+                onPress={() => {
+                  markDirty();
+                  setPrescriptionRequired(false);
+                }}
                 disabled={isSubmitting}
                 testID="rx-option-otc"
               >
@@ -2318,7 +2466,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   styles.rxOption,
                   prescriptionRequired && styles.rxOptionActiveRx,
                 ]}
-                onPress={() => setPrescriptionRequired(true)}
+                onPress={() => {
+                  markDirty();
+                  setPrescriptionRequired(true);
+                }}
                 disabled={isSubmitting}
                 testID="rx-option-rx"
               >
@@ -2400,6 +2551,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               ]}
               selectedValue={mrId}
               onSelect={(val) => {
+                markDirty();
                 setMrId(val);
                 setOpenDropdown(null);
               }}
@@ -2417,11 +2569,12 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           <>
             <SectionHeader title="7. First Batch Information" />
             <Card style={[styles.card, { zIndex: 5 }]}>
-              <FormField label="Batch Number" error={fieldErrors.batchNumber} helperText="e.g. BATCH-2026-001 (Optional, defaults to BATCH-2026-001)">
+              <FormField label="Batch Number" error={fieldErrors.batchNumber} helperText="e.g. BATCH-2026-001 (Optional unless adding an initial batch)">
                 <TextInput
                   placeholder="e.g. BATCH-2026-001"
                   value={batchNumber}
                   onChangeText={(val) => {
+                    markDirty();
                     setBatchNumber(val);
                     if (fieldErrors.batchNumber) setFieldErrors((p) => ({ ...p, batchNumber: '' }));
                   }}
@@ -2436,6 +2589,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                     label="Mfg Date (Month / Year)"
                     value={manufacturingDate}
                     onChange={(val) => {
+                      markDirty();
                       setManufacturingDate(val || '');
                       if (fieldErrors.manufacturingDate) setFieldErrors((p) => ({ ...p, manufacturingDate: '' }));
                     }}
@@ -2452,7 +2606,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   <MonthYearSelector
                     label="Expiry Date (Month / Year)"
                     value={expiryDate}
+                    dayStrategy="last"
                     onChange={(val) => {
+                      markDirty();
                       setExpiryDate(val || '');
                       if (fieldErrors.expiryDate) setFieldErrors((p) => ({ ...p, expiryDate: '' }));
                     }}
@@ -2479,6 +2635,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   placeholder="e.g. 150.00"
                   value={mrp}
                   onChangeText={(val) => {
+                    markCommercialDirty();
                     setMrp(val);
                     if (fieldErrors.mrp) setFieldErrors((p) => ({ ...p, mrp: '' }));
                   }}
@@ -2495,6 +2652,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   placeholder="e.g. 110.00"
                   value={purchaseRate}
                   onChangeText={(val) => {
+                    markCommercialDirty();
                     setPurchaseRate(val);
                     if (fieldErrors.purchaseRate) setFieldErrors((p) => ({ ...p, purchaseRate: '' }));
                   }}
@@ -2513,6 +2671,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   placeholder="e.g. 10.0"
                   value={discountPercent}
                   onChangeText={(val) => {
+                    markCommercialDirty();
                     setDiscountPercent(val);
                     if (fieldErrors.discountPercent) setFieldErrors((p) => ({ ...p, discountPercent: '' }));
                   }}
@@ -2529,6 +2688,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   placeholder="e.g. 12.0"
                   value={gstPercent}
                   onChangeText={(val) => {
+                    markCommercialDirty();
                     setGstPercent(val);
                     if (fieldErrors.gstPercent) setFieldErrors((p) => ({ ...p, gstPercent: '' }));
                   }}
@@ -2544,7 +2704,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             <TextInput
               placeholder="e.g. 10 + 1 Free"
               value={scheme}
-              onChangeText={setScheme}
+              onChangeText={(val) => {
+                markCommercialDirty();
+                setScheme(val);
+              }}
               testID="input-scheme"
               editable={!isSubmitting}
             />
@@ -2554,7 +2717,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             <TextInput
               placeholder="e.g. Special distributor credit term 30 days"
               value={privateNotes}
-              onChangeText={setPrivateNotes}
+              onChangeText={(val) => {
+                markCommercialDirty();
+                setPrivateNotes(val);
+              }}
               multiline
               numberOfLines={2}
               testID="input-private-notes"
@@ -2658,6 +2824,13 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           onRemovePhoto={handleRemoveScannedPhoto}
           onProcessPhotos={handleProcessScannedPhotos}
           onCancelScan={handleCancelOcrScan}
+          onRetryScan={handleRetryOcrScan}
+          recognitionResult={ocrRecognitionResult}
+          extractionResult={assistedExtractionResult}
+          aiExtractionEnabled={aiOcrEnabled}
+          aiConsentGranted={aiConsentGranted}
+          onToggleAiConsent={setAiConsentGranted}
+          isRunningAiExtraction={isRunningAiExtraction}
           errorMessage={scannerError}
         />
       </AppScreen>
@@ -3177,6 +3350,24 @@ const styles = StyleSheet.create({
   },
   dismissScanFeedbackBtn: {
     padding: 2,
+  },
+  returnToReviewBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 5,
+    borderRadius: borderRadius.sm,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  returnToReviewBtnText: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.semibold,
+    color: colors.primaryDark,
   },
   conflictsList: {
     marginTop: spacing.xs,

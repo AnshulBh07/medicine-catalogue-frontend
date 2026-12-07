@@ -82,6 +82,7 @@ export const ManufacturersScreen: React.FC = () => {
 
   const searchTimer = useRef<NodeJS.Timeout | null>(null);
   const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -98,6 +99,7 @@ export const ManufacturersScreen: React.FC = () => {
       medicinesFilter: MedicineCountFilter,
       sort: SortOption,
     ) => {
+      const seq = ++fetchSeqRef.current;
       try {
         if (isMountedRef.current) {
           setIsLoading(true);
@@ -126,18 +128,18 @@ export const ManufacturersScreen: React.FC = () => {
         const url = `/manufacturers?${params.toString()}`;
         const response = await apiClient.get<{ manufacturers: PublicManufacturer[] }>(url);
 
-        if (isMountedRef.current) {
+        if (isMountedRef.current && seq === fetchSeqRef.current) {
           if (response && Array.isArray(response.manufacturers)) {
             setManufacturers(response.manufacturers);
           }
         }
       } catch (err: unknown) {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && seq === fetchSeqRef.current) {
           const msg = err instanceof Error ? err.message : 'Failed to fetch manufacturers';
           setErrorMessage(msg);
         }
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && seq === fetchSeqRef.current) {
           setIsLoading(false);
           setRefreshing(false);
         }
@@ -147,7 +149,11 @@ export const ManufacturersScreen: React.FC = () => {
   );
 
   useEffect(() => {
-    fetchManufacturers(search, activeFilter, medFilter, sortOption);
+    if (searchTimer.current) {
+      clearTimeout(searchTimer.current);
+      searchTimer.current = null;
+    }
+    void fetchManufacturers(search, activeFilter, medFilter, sortOption);
   }, [fetchManufacturers, activeFilter, medFilter, sortOption]);
 
   const handleSearchChange = (text: string) => {
@@ -277,7 +283,7 @@ export const ManufacturersScreen: React.FC = () => {
                 activeFilter === 'active' && styles.filterPillTextActive,
               ]}
             >
-              Active ({stats.active})
+              {activeFilter === 'active' || activeFilter === 'all' ? `Active (${stats.active})` : 'Active'}
             </Text>
           </TouchableOpacity>
 
@@ -294,7 +300,9 @@ export const ManufacturersScreen: React.FC = () => {
                     activeFilter === 'inactive' && styles.filterPillTextActive,
                   ]}
                 >
-                  Inactive ({stats.inactive})
+                  {activeFilter === 'inactive' || activeFilter === 'all'
+                    ? `Inactive (${stats.inactive})`
+                    : 'Inactive'}
                 </Text>
               </TouchableOpacity>
 
@@ -306,7 +314,7 @@ export const ManufacturersScreen: React.FC = () => {
                 <Text
                   style={[styles.filterPillText, activeFilter === 'all' && styles.filterPillTextActive]}
                 >
-                  All Status ({stats.total})
+                  {activeFilter === 'all' ? `All Status (${stats.total})` : 'All Status'}
                 </Text>
               </TouchableOpacity>
             </>

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  FlatList,
   Platform,
   RefreshControl,
   ScrollView,
@@ -81,6 +83,10 @@ export const MrsScreen: React.FC = () => {
   // State
   const [search, setSearch] = useState('');
   const [mrs, setMrs] = useState<PublicMr[]>([]);
+  const [totalMrs, setTotalMrs] = useState<number>(0);
+  const [page, setPage] = useState<number>(1);
+  const [hasMore, setHasMore] = useState<boolean>(false);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -105,18 +111,22 @@ export const MrsScreen: React.FC = () => {
     };
   }, []);
 
-  // Fetch MR list from server with stale response sequencing guard
+  // Fetch MR list from server with stale response sequencing guard and pagination (AUD-026)
   const fetchMrs = useCallback(
     async (
       searchQuery: string = search,
       currentFilters: MrFilters = filters,
       currentSortBy: MrSortField = sortBy,
       currentSortOrder: MrSortOrder = sortOrder,
+      targetPage: number = 1,
+      append: boolean = false,
     ) => {
       const requestSeq = ++requestSeqRef.current;
 
       try {
-        setErrorMessage(null);
+        if (!append) {
+          setErrorMessage(null);
+        }
         const params = new URLSearchParams();
 
         if (searchQuery.trim()) {
@@ -131,32 +141,53 @@ export const MrsScreen: React.FC = () => {
           params.append('includeInactive', 'true');
         }
 
+        if (targetPage > 1) {
+          params.append('page', String(targetPage));
+        }
+
         params.append('sortBy', currentSortBy);
         params.append('sortOrder', currentSortOrder);
 
-        const response = await apiClient.get<{ mrs: PublicMr[] }>(
+        const response = await apiClient.get<{ mrs: PublicMr[]; total?: number }>(
           `/mrs?${params.toString()}`,
         );
         if (isMountedRef.current && requestSeq === requestSeqRef.current) {
-          if (response && Array.isArray(response.mrs)) {
-            setMrs(response.mrs);
-          } else {
-            setMrs([]);
-          }
+          const incoming = response && Array.isArray(response.mrs) ? response.mrs : [];
+          let mergedLength = incoming.length;
+          setMrs((prev) => {
+            if (!append) return incoming;
+            const seen = new Set(prev.map((m) => m.id));
+            const merged = [...prev];
+            for (const m of incoming) {
+              if (!seen.has(m.id)) {
+                seen.add(m.id);
+                merged.push(m);
+              }
+            }
+            mergedLength = merged.length;
+            return merged;
+          });
+          const resolvedTotal = typeof response?.total === 'number' ? response.total : mergedLength;
+          setTotalMrs(resolvedTotal);
+          setPage(targetPage);
+          setHasMore(incoming.length > 0 && mergedLength < resolvedTotal);
         }
       } catch (err: unknown) {
         if (isMountedRef.current && requestSeq === requestSeqRef.current) {
           if ((err as { code?: string })?.code === 'REQUEST_CANCELLED') {
             return;
           }
-          const msg = err instanceof Error ? err.message : 'Failed to load representatives';
-          setErrorMessage(msg);
-          setMrs([]);
+          if (!append) {
+            const msg = err instanceof Error ? err.message : 'Failed to load representatives';
+            setErrorMessage(msg);
+            setMrs([]);
+          }
         }
       } finally {
         if (isMountedRef.current && requestSeq === requestSeqRef.current) {
           setIsLoading(false);
           setRefreshing(false);
+          setIsLoadingMore(false);
         }
       }
     },
@@ -165,7 +196,11 @@ export const MrsScreen: React.FC = () => {
 
   // Initial load & filter/sort changes
   useEffect(() => {
-    void fetchMrs(search, filters, sortBy, sortOrder);
+    if (searchTimer.current) {
+      clearTimeout(searchTimer.current);
+      searchTimer.current = null;
+    }
+    void fetchMrs(search, filters, sortBy, sortOrder, 1, false);
   }, [filters, sortBy, sortOrder]);
 
   // Refresh on subsequent focus (skip duplicate immediate mount focus)
@@ -175,27 +210,33 @@ export const MrsScreen: React.FC = () => {
         skipInitialFocusRef.current = false;
         return;
       }
-      void fetchMrs();
+      void fetchMrs(search, filters, sortBy, sortOrder, 1, false);
     });
     return unsubscribe;
-  }, [navigation, fetchMrs]);
+  }, [navigation, fetchMrs, search, filters, sortBy, sortOrder]);
 
   // Debounced search (immediate restore when cleared)
   const handleSearchChange = (text: string) => {
     setSearch(text);
     if (searchTimer.current) clearTimeout(searchTimer.current);
     if (!text.trim()) {
-      void fetchMrs('', filters, sortBy, sortOrder);
+      void fetchMrs('', filters, sortBy, sortOrder, 1, false);
       return;
     }
     searchTimer.current = setTimeout(() => {
-      void fetchMrs(text, filters, sortBy, sortOrder);
+      void fetchMrs(text, filters, sortBy, sortOrder, 1, false);
     }, 300);
   };
 
   const handleRefresh = () => {
     setRefreshing(true);
-    fetchMrs(search, filters, sortBy, sortOrder);
+    void fetchMrs(search, filters, sortBy, sortOrder, 1, false);
+  };
+
+  const handleLoadMore = () => {
+    if (isLoadingMore || isLoading || !hasMore) return;
+    setIsLoadingMore(true);
+    void fetchMrs(search, filters, sortBy, sortOrder, page + 1, true);
   };
 
   // Client-side filtering for Contact filter (`HAS_PHONE`, `HAS_EMAIL`)
@@ -261,7 +302,9 @@ export const MrsScreen: React.FC = () => {
       <View style={styles.toolbarRow}>
         <View style={styles.countSummary}>
           <Text style={styles.countSummaryText}>
-            {displayedMrs.length} {displayedMrs.length === 1 ? 'Representative' : 'Representatives'}
+            {displayedMrs.length}
+            {totalMrs > mrs.length && filters.contact === 'ALL' ? ` of ${totalMrs}` : ''}{' '}
+            {displayedMrs.length === 1 ? 'Representative' : 'Representatives'}
           </Text>
         </View>
 
@@ -378,19 +421,43 @@ export const MrsScreen: React.FC = () => {
           description={
             search || activeFilterCount > 0
               ? 'Try adjusting your search query or removing filters.'
-              : 'No medical representatives registered yet. Tap + to add one.'
+              : isAdmin
+                ? 'No medical representatives registered yet. Tap + to add one.'
+                : 'No medical representatives registered yet.'
           }
-          actionTitle={search || activeFilterCount > 0 ? 'Reset Filters' : 'Add Representative'}
+          actionTitle={
+            search || activeFilterCount > 0
+              ? 'Reset Filters'
+              : isAdmin
+                ? 'Add Representative'
+                : undefined
+          }
           onAction={
             search || activeFilterCount > 0
               ? handleResetFilters
-              : () => navigation.navigate('AddMr')
+              : isAdmin
+                ? () => navigation.navigate('AddMr')
+                : undefined
           }
         />
       ) : (
-        <ScrollView
+        <FlatList
+          data={displayedMrs}
+          keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={15}
+          maxToRenderPerBatch={15}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.4}
+          ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
+          ListFooterComponent={
+            isLoadingMore ? (
+              <View style={{ paddingVertical: 16, alignItems: 'center' }}>
+                <ActivityIndicator size="small" color={colors.primary} />
+              </View>
+            ) : null
+          }
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -399,93 +466,91 @@ export const MrsScreen: React.FC = () => {
             />
           }
           testID="mr-list-scroll"
-        >
-          <View style={styles.cardsList}>
-            {displayedMrs.map((item) => {
-              const initials = getMrInitials(item.name);
-              const pastel = getPastelForName(item.name || item.id);
+          renderItem={({ item }) => {
+            const initials = getMrInitials(item.name);
+            const pastel = getPastelForName(item.name || item.id);
 
-              return (
-                <TouchableOpacity
-                  key={item.id}
-                  style={styles.mrCard}
-                  onPress={() => navigation.navigate('MrDetails', { id: item.id })}
-                  accessibilityRole="button"
-                  accessibilityLabel={`View ${item.name}`}
-                  testID={`mr-card-${item.id}`}
-                  activeOpacity={0.7}
-                >
-                  {/* Compact Initials Avatar (38px) */}
-                  <View style={[styles.avatarCircle, { backgroundColor: pastel.bg }]}>
-                    <Text style={[styles.avatarText, { color: pastel.text }]}>
-                      {initials}
+            return (
+              <TouchableOpacity
+                style={styles.mrCard}
+                onPress={() => navigation.navigate('MrDetails', { id: item.id })}
+                accessibilityRole="button"
+                accessibilityLabel={`View ${item.name}`}
+                testID={`mr-card-${item.id}`}
+                activeOpacity={0.7}
+              >
+                {/* Compact Initials Avatar (38px) */}
+                <View style={[styles.avatarCircle, { backgroundColor: pastel.bg }]}>
+                  <Text style={[styles.avatarText, { color: pastel.text }]}>
+                    {initials}
+                  </Text>
+                </View>
+
+                {/* Main Information Column */}
+                <View style={styles.cardMain}>
+                  <Text style={styles.mrNameText} numberOfLines={1} ellipsizeMode="tail">
+                    {item.name}
+                  </Text>
+
+                  {item.company ? (
+                    <Text style={styles.mrCompanyText} numberOfLines={1} ellipsizeMode="tail">
+                      {item.company}
                     </Text>
-                  </View>
+                  ) : null}
 
-                  {/* Main Information Column */}
-                  <View style={styles.cardMain}>
-                    <Text style={styles.mrNameText} numberOfLines={1} ellipsizeMode="tail">
-                      {item.name}
-                    </Text>
-
-                    {item.company ? (
-                      <Text style={styles.mrCompanyText} numberOfLines={1} ellipsizeMode="tail">
-                        {item.company}
-                      </Text>
+                  {/* Metadata Row: Phone & Medicine Count (NO email) */}
+                  <View style={styles.metaRow}>
+                    {item.phone ? (
+                      <View style={styles.phoneItem}>
+                        <View style={styles.phoneIconCircle}>
+                          <Icon name="phone" size={10} color="#059669" />
+                        </View>
+                        <Text style={styles.phoneText} numberOfLines={1} ellipsizeMode="tail">
+                          {item.phone}
+                        </Text>
+                      </View>
                     ) : null}
 
-                    {/* Metadata Row: Phone & Medicine Count (NO email) */}
-                    <View style={styles.metaRow}>
-                      {item.phone ? (
-                        <View style={styles.phoneItem}>
-                          <View style={styles.phoneIconCircle}>
-                            <Icon name="phone" size={10} color="#059669" />
-                          </View>
-                          <Text style={styles.phoneText} numberOfLines={1} ellipsizeMode="tail">
-                            {item.phone}
-                          </Text>
-                        </View>
-                      ) : null}
+                    {item.medicinesCount !== undefined && item.medicinesCount > 0 ? (
+                      <View style={styles.medCountTag}>
+                        <Icon name="medicines" size={10} color="#047857" />
+                        <Text style={styles.medCountText}>
+                          {item.medicinesCount} {item.medicinesCount === 1 ? 'Med' : 'Meds'}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
 
-                      {item.medicinesCount !== undefined && item.medicinesCount > 0 ? (
-                        <View style={styles.medCountTag}>
-                          <Icon name="medicines" size={10} color="#047857" />
-                          <Text style={styles.medCountText}>
-                            {item.medicinesCount} {item.medicinesCount === 1 ? 'Med' : 'Meds'}
-                          </Text>
-                        </View>
-                      ) : null}
+                {/* Right Column: Status Badge & Chevron */}
+                <View style={styles.cardRightColumn}>
+                  {!item.active ? (
+                    <View style={styles.inactiveBadge}>
+                      <View style={styles.inactiveDot} />
+                      <Text style={styles.inactiveBadgeText}>Inactive</Text>
                     </View>
-                  </View>
-
-                  {/* Right Column: Status Badge & Chevron */}
-                  <View style={styles.cardRightColumn}>
-                    {!item.active ? (
-                      <View style={styles.inactiveBadge}>
-                        <View style={styles.inactiveDot} />
-                        <Text style={styles.inactiveBadgeText}>Inactive</Text>
-                      </View>
-                    ) : (
-                      <View style={styles.activeBadge}>
-                        <View style={styles.activeDot} />
-                        <Text style={styles.activeBadgeText}>Active</Text>
-                      </View>
-                    )}
-                    <Icon name="chevron-right" size={15} color="#94A3B8" />
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </ScrollView>
+                  ) : (
+                    <View style={styles.activeBadge}>
+                      <View style={styles.activeDot} />
+                      <Text style={styles.activeBadgeText}>Active</Text>
+                    </View>
+                  )}
+                  <Icon name="chevron-right" size={15} color="#94A3B8" />
+                </View>
+              </TouchableOpacity>
+            );
+          }}
+        />
       )}
 
-      {/* Floating Action Button to Add MR */}
-      <FloatingActionButton
-        onPress={() => navigation.navigate('AddMr')}
-        accessibilityLabel="Add Medical Representative"
-        testID="add-mr-fab"
-      />
+      {/* Floating Action Button to Add MR (Admin only — avoids non-admin navigation crash, AUD-021) */}
+      {isAdmin ? (
+        <FloatingActionButton
+          onPress={() => navigation.navigate('AddMr')}
+          accessibilityLabel="Add Medical Representative"
+          testID="add-mr-fab"
+        />
+      ) : null}
 
       {/* Advanced Filter Modal */}
       <MrFilterModal

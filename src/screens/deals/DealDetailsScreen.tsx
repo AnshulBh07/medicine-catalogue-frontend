@@ -26,7 +26,7 @@ import {
   fontWeights,
   spacing,
 } from '../../theme';
-import type { DealStatus, PublicDeal } from '../../types/models';
+import type { PublicDeal } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
 import { formatScheme } from '../../utils/commercial.utils';
 
@@ -35,8 +35,7 @@ type DealDetailsRouteProp = RouteProp<RootStackParamList, 'DealDetails'>;
 
 function formatFullDate(dateStr: string): string {
   try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim());
     const months = [
       'January',
       'February',
@@ -51,7 +50,17 @@ function formatFullDate(dateStr: string): string {
       'November',
       'December',
     ];
-    return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+    if (match) {
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return `${day} ${months[month - 1]} ${year}`;
+      }
+    }
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return dateStr;
+    return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   } catch {
     return dateStr;
   }
@@ -101,7 +110,7 @@ export const DealDetailsScreen: React.FC = () => {
         setIsLoading(false);
       }
     }
-  }, [dealId]);
+  }, [dealId, isAdmin]);
 
   useFocusEffect(
     useCallback(() => {
@@ -124,27 +133,26 @@ export const DealDetailsScreen: React.FC = () => {
   };
 
   const handleToggleStatus = async () => {
-    if (!deal) return;
-    const nextStatus: DealStatus =
-      deal.status === 'PENDING' ? 'RECEIVED' : 'PENDING';
-    const actionText =
-      nextStatus === 'RECEIVED' ? 'Mark as Received' : 'Revert to Pending';
-
+    if (!deal || deal.status !== 'PENDING') return;
     Alert.alert(
-      actionText,
-      `Change status of this agreement to "${nextStatus}"?`,
+      'Mark as Received',
+      'Change status of this agreement to "RECEIVED"? This action is final.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Confirm',
           onPress: async () => {
             try {
-              const res = await dealService.updateDealStatus(deal.id, nextStatus);
-              setDeal(res.deal);
+              const res = await dealService.updateDealStatus(deal.id, 'RECEIVED');
+              if (isMountedRef.current) {
+                setDeal(res.deal);
+              }
             } catch (err) {
-              const msg =
-                err instanceof Error ? err.message : 'Failed to update status.';
-              Alert.alert('Error', msg);
+              if (isMountedRef.current) {
+                const msg =
+                  err instanceof Error ? err.message : 'Failed to update status.';
+                Alert.alert('Error', msg);
+              }
             }
           },
         },

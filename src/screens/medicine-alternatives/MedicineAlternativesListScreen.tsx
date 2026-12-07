@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   FlatList,
   Modal,
   Platform,
@@ -16,6 +17,7 @@ import {
   AppScreen,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   Icon,
   LoadingIndicator,
   SearchInput,
@@ -39,21 +41,40 @@ export const MedicineAlternativesListScreen: React.FC = () => {
   const [activeItemForMenu, setActiveItemForMenu] = useState<PublicAlternativeGroup | null>(null);
   const [itemToDelete, setItemToDelete] = useState<PublicAlternativeGroup | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+  const isDeletingRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const fetchAlternatives = useCallback(async (isRefresh = false) => {
+    const seq = ++fetchSeqRef.current;
     try {
       if (isRefresh) {
         setIsRefreshing(true);
       } else {
         setIsLoading(true);
       }
+      setError(null);
       const data = await medicineAlternativeService.listAlternatives();
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
       setAlternatives(data);
-    } catch {
-      // Graceful fallback
+    } catch (err) {
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+      const msg =
+        err instanceof Error ? err.message : 'Failed to load medicine alternatives. Please try again.';
+      setError(msg);
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
@@ -99,18 +120,28 @@ export const MedicineAlternativesListScreen: React.FC = () => {
   };
 
   const handleConfirmDelete = async () => {
-    if (!itemToDelete) return;
+    if (!itemToDelete || isDeletingRef.current) return;
+    isDeletingRef.current = true;
     try {
       setIsDeleting(true);
       await medicineAlternativeService.deleteAlternatives(itemToDelete.sourceMedicine.id);
-      setAlternatives((prev) =>
-        prev.filter((item) => item.sourceMedicine.id !== itemToDelete.sourceMedicine.id),
-      );
-      setItemToDelete(null);
-    } catch {
-      // Error handling
+      if (isMountedRef.current) {
+        setAlternatives((prev) =>
+          prev.filter((item) => item.sourceMedicine.id !== itemToDelete.sourceMedicine.id),
+        );
+        setItemToDelete(null);
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        const msg =
+          err instanceof Error ? err.message : 'Failed to delete approved alternatives. Please try again.';
+        Alert.alert('Error', msg);
+      }
     } finally {
-      setIsDeleting(false);
+      isDeletingRef.current = false;
+      if (isMountedRef.current) {
+        setIsDeleting(false);
+      }
     }
   };
 
@@ -160,6 +191,13 @@ export const MedicineAlternativesListScreen: React.FC = () => {
 
         {isLoading ? (
           <LoadingIndicator message="Loading medicine alternatives..." />
+        ) : error && alternatives.length === 0 ? (
+          <ErrorState
+            title="Failed to Load Alternatives"
+            message={error}
+            onRetry={() => void fetchAlternatives(false)}
+            testID="alternatives-error-state"
+          />
         ) : filteredAlternatives.length === 0 ? (
           <EmptyState
             title={search ? 'No Alternatives Found' : 'No Medicine Alternatives'}

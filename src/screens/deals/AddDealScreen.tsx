@@ -27,6 +27,8 @@ import type { PublicMedicine, PublicMr } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
 import { formatScheme } from '../../utils/commercial.utils';
 import { parseValidDealDateIso } from '../../utils/deal-date.utils';
+import { getIstDateString } from '../../utils/ist-date.utils';
+import { parseStrictDecimal } from '../../utils/validation.utils';
 import { SelectionBottomSheetModal } from './SelectionBottomSheetModal';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
@@ -54,10 +56,7 @@ export const AddDealScreen: React.FC = () => {
   const [selectedMr, setSelectedMr] = useState<SelectedMrType | null>(null);
 
   // Form Fields
-  const [dealDateStr, setDealDateStr] = useState<string>(() => {
-    const d = new Date();
-    return d.toISOString().split('T')[0];
-  });
+  const [dealDateStr, setDealDateStr] = useState<string>(() => getIstDateString());
   const [agreedMrp, setAgreedMrp] = useState<string>('');
   const [agreedScheme, setAgreedScheme] = useState<string>('');
   const [agreedBillDiscount, setAgreedBillDiscount] = useState<string>('');
@@ -97,11 +96,19 @@ export const AddDealScreen: React.FC = () => {
   const [isLoadingMrs, setIsLoadingMrs] = useState<boolean>(false);
 
   const isMountedRef = useRef<boolean>(true);
+  const isSavingRef = useRef<boolean>(false);
+  const selectedMedicineIdRef = useRef<string | null>(null);
+  const medicineSearchSeqRef = useRef<number>(0);
+  const mrSearchSeqRef = useRef<number>(0);
+  const medicineSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mrSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (medicineSearchTimerRef.current) clearTimeout(medicineSearchTimerRef.current);
+      if (mrSearchTimerRef.current) clearTimeout(mrSearchTimerRef.current);
     };
   }, []);
 
@@ -116,6 +123,7 @@ export const AddDealScreen: React.FC = () => {
 
   // When medicine is chosen, prefill commercial details if available without overwriting user-entered values
   const handleSelectMedicine = useCallback(async (medicine: PublicMedicine) => {
+    selectedMedicineIdRef.current = medicine.id;
     setSelectedMedicine(medicine);
     setShowMedicinePicker(false);
 
@@ -133,6 +141,10 @@ export const AddDealScreen: React.FC = () => {
           discountPercent?: number;
         };
       }>(`/medicines/${medicine.id}/commercial-details`);
+
+      if (!isMountedRef.current || selectedMedicineIdRef.current !== medicine.id) {
+        return;
+      }
 
       if (commRes?.commercialDetails) {
         const cd = commRes.commercialDetails;
@@ -156,21 +168,22 @@ export const AddDealScreen: React.FC = () => {
 
   // Load medicines list for picker
   const loadMedicinesForPicker = useCallback(async (query: string = '') => {
+    const seq = ++medicineSearchSeqRef.current;
     setIsLoadingMedicines(true);
     try {
       const searchParam = query.trim() ? `&search=${encodeURIComponent(query.trim())}` : '';
       const res = await apiClient.get<{ medicines: PublicMedicine[] }>(
         `/medicines?limit=50${searchParam}`,
       );
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === medicineSearchSeqRef.current) {
         setAvailableMedicines(res.medicines || []);
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === medicineSearchSeqRef.current) {
         setAvailableMedicines([]);
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === medicineSearchSeqRef.current) {
         setIsLoadingMedicines(false);
       }
     }
@@ -178,21 +191,22 @@ export const AddDealScreen: React.FC = () => {
 
   // Load MRs list for picker
   const loadMrsForPicker = useCallback(async (query: string = '') => {
+    const seq = ++mrSearchSeqRef.current;
     setIsLoadingMrs(true);
     try {
       const searchParam = query.trim() ? `&search=${encodeURIComponent(query.trim())}` : '';
       const res = await apiClient.get<{ mrs: PublicMr[] }>(
         `/mrs?limit=50${searchParam}`,
       );
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === mrSearchSeqRef.current) {
         setAvailableMrs(res.mrs || []);
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === mrSearchSeqRef.current) {
         setAvailableMrs([]);
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === mrSearchSeqRef.current) {
         setIsLoadingMrs(false);
       }
     }
@@ -352,6 +366,7 @@ export const AddDealScreen: React.FC = () => {
   };
 
   const validateAndSave = async () => {
+    if (isSavingRef.current) return;
     if (!selectedMedicine) {
       Alert.alert('Required Field', 'Please select a medicine.');
       return;
@@ -362,9 +377,9 @@ export const AddDealScreen: React.FC = () => {
       return;
     }
 
-    const mrpNum = parseFloat(agreedMrp);
-    if (isNaN(mrpNum) || mrpNum <= 0) {
-      Alert.alert('Invalid MRP', 'Please enter a valid Maximum Retail Price (MRP).');
+    const mrpParsed = parseStrictDecimal(agreedMrp, { allowZero: false, maxDecimals: 2 });
+    if (!mrpParsed.valid) {
+      Alert.alert('Invalid MRP', 'Please enter a valid Maximum Retail Price (MRP, up to 2 decimal places).');
       return;
     }
 
@@ -376,12 +391,16 @@ export const AddDealScreen: React.FC = () => {
       );
       return;
     }
+    if (schemeTrimmed.length > 100) {
+      Alert.alert('Invalid Scheme', 'Agreed trade scheme must not exceed 100 characters.');
+      return;
+    }
 
-    const discountNum = parseFloat(agreedBillDiscount);
-    if (isNaN(discountNum) || discountNum < 0 || discountNum > 100) {
+    const discountParsed = parseStrictDecimal(agreedBillDiscount, { min: 0, max: 100, maxDecimals: 2 });
+    if (!discountParsed.valid) {
       Alert.alert(
         'Invalid Discount',
-        'Please enter a valid bill discount percentage between 0 and 100.',
+        'Please enter a valid bill discount percentage between 0 and 100 (up to 2 decimal places).',
       );
       return;
     }
@@ -399,32 +418,40 @@ export const AddDealScreen: React.FC = () => {
       parsedDealDateIso = validIso;
     }
 
+    isSavingRef.current = true;
     setIsSaving(true);
     try {
       const res = await dealService.createDeal({
         medicineId: selectedMedicine.id,
         mrId: selectedMr.id,
         dealDate: parsedDealDateIso,
-        agreedMrp: mrpNum,
+        agreedMrp: mrpParsed.value,
         agreedScheme: schemeTrimmed,
-        agreedBillDiscount: discountNum,
+        agreedBillDiscount: discountParsed.value,
         mrPhoneSnapshot: mrPhoneSnapshot.trim() || undefined,
         status: deliveryStatus,
         notes: notes.trim() || undefined,
       });
 
-      if (res.warning) {
-        Alert.alert('Deal Saved', res.warning, [
-          { text: 'OK', onPress: () => navigation.goBack() },
-        ]);
-      } else {
-        navigation.goBack();
+      if (isMountedRef.current) {
+        if (res.warning) {
+          Alert.alert('Deal Saved', res.warning, [
+            { text: 'OK', onPress: () => navigation.goBack() },
+          ]);
+        } else {
+          navigation.goBack();
+        }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to create deal.';
-      Alert.alert('Error', msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to create deal.';
+        Alert.alert('Error', msg);
+      }
     } finally {
-      setIsSaving(false);
+      isSavingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -752,7 +779,10 @@ export const AddDealScreen: React.FC = () => {
             value={medicineSearchQuery}
             onChangeText={(text) => {
               setMedicineSearchQuery(text);
-              void loadMedicinesForPicker(text);
+              if (medicineSearchTimerRef.current) clearTimeout(medicineSearchTimerRef.current);
+              medicineSearchTimerRef.current = setTimeout(() => {
+                void loadMedicinesForPicker(text);
+              }, 250);
             }}
             autoFocus
           />
@@ -837,7 +867,10 @@ export const AddDealScreen: React.FC = () => {
             value={mrSearchQuery}
             onChangeText={(text) => {
               setMrSearchQuery(text);
-              void loadMrsForPicker(text);
+              if (mrSearchTimerRef.current) clearTimeout(mrSearchTimerRef.current);
+              mrSearchTimerRef.current = setTimeout(() => {
+                void loadMrsForPicker(text);
+              }, 250);
             }}
             autoFocus
           />

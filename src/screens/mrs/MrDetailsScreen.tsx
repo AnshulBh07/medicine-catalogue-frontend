@@ -41,6 +41,7 @@ export const MrDetailsScreen: React.FC = () => {
   const [mr, setMr] = useState<PublicMr | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [showAllMedicines, setShowAllMedicines] = useState(false);
 
   const isMountedRef = useRef(true);
   useEffect(() => {
@@ -323,7 +324,7 @@ export const MrDetailsScreen: React.FC = () => {
           {medicines.length > 0 ? (
             <View style={styles.medicinesListContainer}>
               <View style={styles.medicineList}>
-                {medicines.slice(0, 5).map((med) => (
+                {(showAllMedicines ? medicines : medicines.slice(0, 5)).map((med) => (
                   <TouchableOpacity
                     key={med.id}
                     style={styles.medicineItem}
@@ -347,17 +348,31 @@ export const MrDetailsScreen: React.FC = () => {
                 {medicines.length > 5 ? (
                   <TouchableOpacity
                     style={styles.moreMedicinesRow}
-                    onPress={() =>
-                      navigation.navigate('ManageMrMedicines', { mrId: mr.id, mrName: mr.name })
-                    }
+                    onPress={() => {
+                      if (isAdmin) {
+                        navigation.navigate('ManageMrMedicines', { mrId: mr.id, mrName: mr.name });
+                      } else {
+                        setShowAllMedicines((prev) => !prev);
+                      }
+                    }}
                     accessibilityRole="button"
-                    accessibilityLabel={`View all ${medicines.length} assigned medicines`}
+                    accessibilityLabel={
+                      isAdmin
+                        ? `View all ${medicines.length} assigned medicines`
+                        : showAllMedicines
+                          ? 'Show fewer medicines'
+                          : `Show all ${medicines.length} assigned medicines`
+                    }
                     testID="mr-view-all-medicines-button"
                   >
                     <Text style={styles.moreMedicinesText}>
-                      + {medicines.length - 5} more medicines
+                      {showAllMedicines && !isAdmin
+                        ? `Showing all ${medicines.length} medicines`
+                        : `+ ${medicines.length - 5} more medicines`}
                     </Text>
-                    <Text style={styles.viewAllText}>View All</Text>
+                    <Text style={styles.viewAllText}>
+                      {showAllMedicines && !isAdmin ? 'Show Less' : 'View All'}
+                    </Text>
                   </TouchableOpacity>
                 ) : null}
               </View>

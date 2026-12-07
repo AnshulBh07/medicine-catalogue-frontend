@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
   ScrollView,
@@ -38,186 +38,6 @@ import { CommercialDetailsModal } from '../commercial-details/CommercialDetailsM
 type MedicineDetailsRouteProp = RouteProp<RootStackParamList, 'MedicineDetails'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
-// Reference fallback dataset for offline/mock parity
-const SAMPLE_MEDICINES: Record<string, PublicMedicine> = {
-  'med-1': {
-    id: 'med-1',
-    name: 'Paracetamol 500mg Tablet',
-    composition: { id: 'comp-1', displayText: 'Paracetamol 500mg' },
-    form: 'TABLET',
-    packQuantity: 10,
-    packUnit: 'TABLET',
-    shortDescription: 'Analgesic / Antipyretic',
-    imageUrl: null,
-    uses: 'Pain relief and fever reduction',
-    recommendedAgeGroup: 'Adults and children over 12',
-    directions: 'Take 1-2 tablets every 4-6 hours as needed',
-    warnings: 'Do not exceed 4g in 24 hours',
-    storageInstructions: 'Store below 25°C',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-2': {
-    id: 'med-2',
-    name: 'Amoxicillin 500mg Capsule',
-    composition: { id: 'comp-2', displayText: 'Amoxicillin 500mg' },
-    form: 'CAPSULE',
-    packQuantity: 15,
-    packUnit: 'CAPSULE',
-    shortDescription: 'Antibiotic',
-    imageUrl: null,
-    uses: 'Bacterial infections',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take 1 capsule 3 times daily',
-    warnings: 'Complete full course of antibiotics',
-    storageInstructions: 'Store in a dry place',
-    barcode: null,
-    prescriptionRequired: true,
-    manufacturer: { id: 'mfg-2', name: 'Global Pharma' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-3': {
-    id: 'med-3',
-    name: 'Cetirizine 10mg Tablet',
-    composition: { id: 'comp-3', displayText: 'Cetirizine 10mg' },
-    form: 'TABLET',
-    packQuantity: 10,
-    packUnit: 'TABLET',
-    shortDescription: 'Antihistamine',
-    imageUrl: null,
-    uses: 'Allergies and hay fever',
-    recommendedAgeGroup: 'Adults and children over 6',
-    directions: 'Take 1 tablet daily',
-    warnings: 'May cause drowsiness',
-    storageInstructions: 'Store below 30°C',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-4': {
-    id: 'med-4',
-    name: 'Omeprazole 20mg Capsule',
-    composition: { id: 'comp-4', displayText: 'Omeprazole 20mg' },
-    form: 'CAPSULE',
-    packQuantity: 14,
-    packUnit: 'CAPSULE',
-    shortDescription: 'Anti-ulcer',
-    imageUrl: null,
-    uses: 'Acid reflux and stomach ulcers',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take 1 capsule before breakfast',
-    warnings: 'Swallow whole with water',
-    storageInstructions: 'Store in original blister',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-3', name: 'HealthCare Labs' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-5': {
-    id: 'med-5',
-    name: 'Ibuprofen 400mg Tablet',
-    composition: { id: 'comp-5', displayText: 'Ibuprofen 400mg' },
-    form: 'TABLET',
-    packQuantity: 10,
-    packUnit: 'TABLET',
-    shortDescription: 'NSAID',
-    imageUrl: null,
-    uses: 'Inflammation and pain relief',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take with food or milk',
-    warnings: 'Avoid if stomach ulcers present',
-    storageInstructions: 'Keep in a cool dry place',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-2', name: 'Global Pharma' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-6': {
-    id: 'med-6',
-    name: 'Amlodipine 5mg Tablet',
-    composition: { id: 'comp-6', displayText: 'Amlodipine 5mg' },
-    form: 'TABLET',
-    packQuantity: 30,
-    packUnit: 'TABLET',
-    shortDescription: 'Calcium Channel Blocker',
-    imageUrl: null,
-    uses: 'High blood pressure and angina',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take 1 tablet once daily',
-    warnings: 'Monitor blood pressure regularly',
-    storageInstructions: 'Protect from light',
-    barcode: null,
-    prescriptionRequired: true,
-    manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-7': {
-    id: 'med-7',
-    name: 'Atorvastatin 10mg Tablet',
-    composition: { id: 'comp-7', displayText: 'Atorvastatin 10mg' },
-    form: 'TABLET',
-    packQuantity: 10,
-    packUnit: 'TABLET',
-    shortDescription: 'Lipid Lowering Agent',
-    imageUrl: null,
-    uses: 'Cholesterol management',
-    recommendedAgeGroup: 'Adults',
-    directions: 'Take 1 tablet at night',
-    warnings: 'Avoid excessive grapefruit juice',
-    storageInstructions: 'Store below 25°C',
-    barcode: null,
-    prescriptionRequired: true,
-    manufacturer: { id: 'mfg-3', name: 'HealthCare Labs' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-  'med-8': {
-    id: 'med-8',
-    name: 'Panadol Extra 500mg/65mg Tablet',
-    composition: { id: 'comp-8', displayText: 'Paracetamol 500mg + Caffeine 65mg' },
-    form: 'TABLET',
-    packQuantity: 20,
-    packUnit: 'TABLET',
-    shortDescription: 'Dual Action Analgesic',
-    imageUrl: null,
-    uses: 'Severe headache and migraine relief',
-    recommendedAgeGroup: 'Adults and children over 12',
-    directions: 'Take 1-2 tablets every 4-6 hours',
-    warnings: 'Contains caffeine. Do not exceed 8 tablets daily',
-    storageInstructions: 'Store below 25°C',
-    barcode: null,
-    prescriptionRequired: false,
-    manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-    mr: null,
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  },
-};
-
 export const MedicineDetailsScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<MedicineDetailsRouteProp>();
@@ -231,7 +51,18 @@ export const MedicineDetailsScreen: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isCommercialModalOpen, setIsCommercialModalOpen] = useState(false);
 
+  const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const fetchMedicineDetails = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     try {
       setIsLoading(true);
       setErrorMessage(null);
@@ -254,11 +85,12 @@ export const MedicineDetailsScreen: React.FC = () => {
         alternativePromise,
       ]);
 
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+
       if (medResponse && medResponse.medicine) {
         setMedicine(medResponse.medicine);
-      } else if (SAMPLE_MEDICINES[id]) {
-        setMedicine(SAMPLE_MEDICINES[id]);
       } else {
+        setMedicine(null);
         setErrorMessage('Medicine record not found.');
       }
 
@@ -274,14 +106,13 @@ export const MedicineDetailsScreen: React.FC = () => {
         setAlternativeStatus(null);
       }
     } catch {
-      // Fallback to sample data if matching ID is available
-      if (SAMPLE_MEDICINES[id]) {
-        setMedicine(SAMPLE_MEDICINES[id]);
-      } else {
-        setErrorMessage('Unable to load medicine details. Please try again.');
-      }
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+      setMedicine(null);
+      setErrorMessage('Unable to load medicine details. Please try again.');
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [id, isAdmin]);
 

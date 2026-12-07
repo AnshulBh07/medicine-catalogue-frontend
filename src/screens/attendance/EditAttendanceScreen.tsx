@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -82,6 +82,15 @@ export const EditAttendanceScreen: React.FC = () => {
   const [notes, setNotes] = useState<string>(initialNotes ?? '');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isSubmittingRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const handleStatusSelect = (status: AttendanceStatus) => {
     setSelectedStatus(status);
@@ -129,7 +138,14 @@ export const EditAttendanceScreen: React.FC = () => {
         .toUpperCase()
     : 'EM';
 
-  // Status Payable Values for Impact Calculation (in half-day units: 2 units = 1.0 day)
+  // Status Payable Values for Impact Calculation relative to the employee's scheduled shift:
+  // - FULL_DAY: 2 units = 1.0 scheduled payable day
+  // - HALF_DAY: 1 unit  = 1.0 scheduled payable day (AUD-015)
+  const expectedUnitsPerDay = shiftType === 'HALF_DAY' ? 1 : 2;
+  const formatPayableLabel = (units: number): string => {
+    const days = Number((units / expectedUnitsPerDay).toFixed(2));
+    return `${days.toFixed(1)} ${days === 1 ? 'day' : 'days'}`;
+  };
   const prevMultiplier =
     (initialWorkUnits !== undefined && initialWorkUnits !== null
       ? initialWorkUnits
@@ -137,22 +153,31 @@ export const EditAttendanceScreen: React.FC = () => {
         ? 2
         : initialStatus === 'HALF_DAY'
           ? 1
-          : 0) / 2;
-  const nextMultiplier = selectedWorkUnits / 2;
+          : 0) / expectedUnitsPerDay;
+  const nextMultiplier = selectedWorkUnits / expectedUnitsPerDay;
   const payableDiff = Number((nextMultiplier - prevMultiplier).toFixed(2));
 
   const handleSave = async () => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
     try {
       setIsSubmitting(true);
       setError(null);
 
-      // Preserve notes when explicitly entered/edited for PRESENT; otherwise reset FULL_DAY to default PRESENT
+      // Preserve notes when explicitly entered/edited; otherwise reset to the employee's default shift
       const trimmedNotes = notes.trim();
-      const hasPresentNotes =
+      const defaultShiftStatus: AttendanceStatus =
+        shiftType === 'HALF_DAY' ? 'HALF_DAY' : 'PRESENT';
+      const defaultShiftUnits = shiftType === 'HALF_DAY' ? 1 : 2;
+      const hasExplicitNotes =
         Boolean(trimmedNotes) &&
-        (initialStatus === 'PRESENT' || trimmedNotes !== (initialNotes ?? '').trim());
+        (initialStatus === defaultShiftStatus || trimmedNotes !== (initialNotes ?? '').trim());
 
-      if (selectedStatus === 'PRESENT' && selectedWorkUnits === 2 && !hasPresentNotes && shiftType !== 'HALF_DAY') {
+      if (
+        selectedStatus === defaultShiftStatus &&
+        selectedWorkUnits === defaultShiftUnits &&
+        !hasExplicitNotes
+      ) {
         await attendanceService.resetAttendance(userId, date);
       } else {
         const payload: {
@@ -177,11 +202,17 @@ export const EditAttendanceScreen: React.FC = () => {
         await attendanceService.createOrUpdateAttendance(payload);
       }
 
-      navigation.goBack();
+      if (isMountedRef.current) {
+        navigation.goBack();
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to save attendance changes';
-      setError(msg);
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to save attendance changes';
+        setError(msg);
+        setIsSubmitting(false);
+      }
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 
@@ -284,7 +315,9 @@ export const EditAttendanceScreen: React.FC = () => {
               </View>
 
               <Text style={styles.statusOptionTitle}>Present</Text>
-              <Text style={styles.statusOptionSub}>Full working day • 1.0 day payable</Text>
+              <Text style={styles.statusOptionSub}>
+                Full working day • {formatPayableLabel(2)} payable
+              </Text>
             </TouchableOpacity>
 
             {/* Absent */}
@@ -346,7 +379,9 @@ export const EditAttendanceScreen: React.FC = () => {
               </View>
 
               <Text style={styles.statusOptionTitle}>Half Day</Text>
-              <Text style={styles.statusOptionSub}>Half shift • 0.5 day payable</Text>
+              <Text style={styles.statusOptionSub}>
+                Half shift • {formatPayableLabel(1)} payable
+              </Text>
             </TouchableOpacity>
 
             {/* Leave */}
@@ -404,7 +439,7 @@ export const EditAttendanceScreen: React.FC = () => {
                       >
                         Full Day
                       </Text>
-                      <Text style={styles.unitPillSub}>2 Units • 1.0 Day</Text>
+                      <Text style={styles.unitPillSub}>2 Units • {formatPayableLabel(2)}</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -423,7 +458,7 @@ export const EditAttendanceScreen: React.FC = () => {
                       >
                         + Half Day Extra
                       </Text>
-                      <Text style={styles.unitPillSub}>3 Units • 1.5 Days</Text>
+                      <Text style={styles.unitPillSub}>3 Units • {formatPayableLabel(3)}</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -442,7 +477,7 @@ export const EditAttendanceScreen: React.FC = () => {
                       >
                         Double Shift
                       </Text>
-                      <Text style={styles.unitPillSub}>4 Units • 2.0 Days</Text>
+                      <Text style={styles.unitPillSub}>4 Units • {formatPayableLabel(4)}</Text>
                     </TouchableOpacity>
                   </>
                 ) : (
@@ -463,7 +498,7 @@ export const EditAttendanceScreen: React.FC = () => {
                       >
                         Half Day
                       </Text>
-                      <Text style={styles.unitPillSub}>1 Unit • 0.5 Day</Text>
+                      <Text style={styles.unitPillSub}>1 Unit • {formatPayableLabel(1)}</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -482,7 +517,7 @@ export const EditAttendanceScreen: React.FC = () => {
                       >
                         Full Day (+0.5 Extra)
                       </Text>
-                      <Text style={styles.unitPillSub}>2 Units • 1.0 Day</Text>
+                      <Text style={styles.unitPillSub}>2 Units • {formatPayableLabel(2)}</Text>
                     </TouchableOpacity>
                   </>
                 )}

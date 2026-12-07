@@ -53,6 +53,7 @@ export const SaltsScreen: React.FC = () => {
 
   const searchTimer = useRef<NodeJS.Timeout | null>(null);
   const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -63,6 +64,7 @@ export const SaltsScreen: React.FC = () => {
   }, []);
 
   const fetchSalts = useCallback(async (searchQuery: string, filter: ActiveFilter) => {
+    const seq = ++fetchSeqRef.current;
     try {
       setIsLoading(true);
       setErrorMessage(null);
@@ -76,18 +78,18 @@ export const SaltsScreen: React.FC = () => {
       const url = `/salts?${params.toString()}`;
       const response = await apiClient.get<{ salts: PublicSalt[] }>(url);
 
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
         if (response && Array.isArray(response.salts)) {
           setSalts(response.salts);
         }
       }
     } catch (err: unknown) {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
         const msg = err instanceof Error ? err.message : 'Failed to fetch active salts';
         setErrorMessage(msg);
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
         setIsLoading(false);
         setRefreshing(false);
       }
@@ -95,7 +97,11 @@ export const SaltsScreen: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    fetchSalts(search, activeFilter);
+    if (searchTimer.current) {
+      clearTimeout(searchTimer.current);
+      searchTimer.current = null;
+    }
+    void fetchSalts(search, activeFilter);
   }, [fetchSalts, activeFilter]);
 
   const handleSearchChange = (text: string) => {
@@ -221,7 +227,7 @@ export const SaltsScreen: React.FC = () => {
             testID="filter-active-salts"
           >
             <Text style={[styles.filterPillText, activeFilter === 'active' && styles.filterPillTextActive]}>
-              Active ({stats.active})
+              {activeFilter === 'active' || activeFilter === 'all' ? `Active (${stats.active})` : 'Active'}
             </Text>
           </TouchableOpacity>
 
@@ -233,7 +239,9 @@ export const SaltsScreen: React.FC = () => {
                 testID="filter-inactive-salts"
               >
                 <Text style={[styles.filterPillText, activeFilter === 'inactive' && styles.filterPillTextActive]}>
-                  Inactive ({stats.inactive})
+                  {activeFilter === 'inactive' || activeFilter === 'all'
+                    ? `Inactive (${stats.inactive})`
+                    : 'Inactive'}
                 </Text>
               </TouchableOpacity>
 
@@ -243,7 +251,7 @@ export const SaltsScreen: React.FC = () => {
                 testID="filter-all-salts"
               >
                 <Text style={[styles.filterPillText, activeFilter === 'all' && styles.filterPillTextActive]}>
-                  All ({stats.total})
+                  {activeFilter === 'all' ? `All (${stats.total})` : 'All'}
                 </Text>
               </TouchableOpacity>
             </>

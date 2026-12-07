@@ -77,34 +77,38 @@ async function getImageUploadBody(
   image: SelectedMedicineImage,
   _contentType: string,
 ): Promise<Blob | ArrayBuffer> {
-  // If base64 is already available from ImagePicker
+  // Attempt 1 (preferred, OPT-05): native fetch(image.uri).blob() avoids blocking the
+  // JS thread with synchronous atob + byte-by-byte Uint8Array loops for large photos.
+  if (image.uri) {
+    try {
+      const fileResponse = await fetch(image.uri);
+      if (fileResponse.ok || fileResponse.status === 0) {
+        const blob = await fileResponse.blob();
+        if (blob && blob.size > 0) {
+          return blob;
+        }
+      }
+    } catch {
+      // Fall back to base64 or XHR below
+    }
+  }
+
+  // Attempt 2: Decode base64 fallback when file URI fetch is unavailable
   if (image.base64) {
     try {
       const binaryString = atob(image.base64);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
+      const len = binaryString.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
         bytes[i] = binaryString.charCodeAt(i);
       }
       return bytes.buffer as ArrayBuffer;
     } catch {
-      // fallback to other methods
+      // Fall back to XHR blob loading
     }
   }
 
-  // Attempt 1: Standard fetch(image.uri).blob()
-  try {
-    const fileResponse = await fetch(image.uri);
-    if (fileResponse.ok || fileResponse.status === 0) {
-      const blob = await fileResponse.blob();
-      if (blob && blob.size > 0) {
-        return blob;
-      }
-    }
-  } catch {
-    // continue to fallback
-  }
-
-  // Attempt 2: XMLHttpRequest blob loading (standard React Native file URI reader)
+  // Attempt 3: XMLHttpRequest blob loading (standard React Native file URI reader)
   return new Promise<Blob>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.onload = () => {

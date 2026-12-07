@@ -28,6 +28,7 @@ import {
   SHORTAGE_UNITS,
   formatShortageUnit,
 } from '../../utils/shortage.utils';
+import { getIstDateString } from '../../utils/ist-date.utils';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 type AddShortageRouteProp = RouteProp<RootStackParamList, 'AddShortageMedicine'>;
@@ -50,11 +51,7 @@ const MONTH_NAMES = [
 const QUICK_QUANTITIES = [1, 5, 10, 20, 50];
 
 function getUtcTodayStr(): string {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getIstDateString();
 }
 
 function formatDateDisplay(dateStr: string): string {
@@ -88,6 +85,7 @@ export const AddShortageMedicineScreen: React.FC = () => {
   const [formError, setFormError] = useState<string | null>(null);
 
   const isMountedRef = React.useRef<boolean>(true);
+  const isSubmittingRef = React.useRef<boolean>(false);
   const requestSeqRef = React.useRef<number>(0);
   const abortControllerRef = React.useRef<AbortController | null>(null);
 
@@ -173,8 +171,8 @@ export const AddShortageMedicineScreen: React.FC = () => {
 
   const handleDecrementCurrentQuantity = () => {
     const current = parseInt(currentQuantity, 10);
-    if (isNaN(current) || current <= 1) {
-      setCurrentQuantity('1');
+    if (isNaN(current) || current <= 0) {
+      setCurrentQuantity('0');
     } else {
       setCurrentQuantity(String(current - 1));
     }
@@ -182,14 +180,15 @@ export const AddShortageMedicineScreen: React.FC = () => {
 
   const handleIncrementCurrentQuantity = () => {
     const current = parseInt(currentQuantity, 10);
-    if (isNaN(current) || current < 1) {
-      setCurrentQuantity('1');
+    if (isNaN(current) || current < 0) {
+      setCurrentQuantity('0');
     } else {
       setCurrentQuantity(String(current + 1));
     }
   };
 
   const handleSubmit = async () => {
+    if (isSubmittingRef.current) return;
     if (isPastDate) {
       setFormError('Shortages cannot be added for past dates.');
       return;
@@ -216,6 +215,7 @@ export const AddShortageMedicineScreen: React.FC = () => {
       numericCurrentQty = parsed;
     }
 
+    isSubmittingRef.current = true;
     try {
       setIsSubmitting(true);
       setFormError(null);
@@ -229,23 +229,31 @@ export const AddShortageMedicineScreen: React.FC = () => {
         note: note.trim() || null,
       });
 
-      navigation.goBack();
+      if (isMountedRef.current) {
+        navigation.goBack();
+      }
     } catch (err: unknown) {
-      const errorMessage =
-        err && typeof err === 'object' && 'message' in err
-          ? String((err as { message: string }).message)
-          : 'Failed to add medicine to shortage list';
+      if (isMountedRef.current) {
+        const errorMessage =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message: string }).message)
+            : 'Failed to add medicine to shortage list';
 
-      setFormError(errorMessage);
-      Alert.alert('Cannot Add Medicine', errorMessage);
+        setFormError(errorMessage);
+        Alert.alert('Cannot Add Medicine', errorMessage);
+      }
     } finally {
-      setIsSubmitting(false);
+      isSubmittingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
   const numericQtyVal = parseInt(quantity, 10) || 1;
   const unitLabel = formatShortageUnit(numericQtyVal, selectedUnit);
-  const numericCurrentQtyVal = parseInt(currentQuantity, 10) || 1;
+  const parsedCurrentQtyVal = parseInt(currentQuantity, 10);
+  const numericCurrentQtyVal = Number.isNaN(parsedCurrentQtyVal) ? 0 : parsedCurrentQtyVal;
   const currentUnitLabel = formatShortageUnit(numericCurrentQtyVal, selectedUnit);
 
   return (

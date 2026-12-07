@@ -6,6 +6,22 @@ if (!apiBaseUrl && process.env.NODE_ENV !== 'test') {
   );
 }
 
+function parseBooleanFlag(raw: string | undefined, defaultValue: boolean): boolean {
+  if (raw === undefined) {
+    return defaultValue;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1') {
+    return true;
+  }
+  return false;
+}
+
+export function isAiOcrEnabled(): boolean {
+  return parseBooleanFlag(process.env.EXPO_PUBLIC_AI_OCR_ENABLED, false);
+}
+
 export const ENV = {
   API_BASE_URL: apiBaseUrl ? apiBaseUrl.replace(/\/+$/, '') : '',
+  AI_OCR_ENABLED: isAiOcrEnabled(),
 };

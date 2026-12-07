@@ -33,9 +33,10 @@ import {
   fontWeights,
   spacing,
 } from '../../theme';
-import type { DealStatus, PublicDeal } from '../../types/models';
+import type { PublicDeal } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
 import { formatScheme } from '../../utils/commercial.utils';
+import { formatUtcDateDisplay } from '../../utils/ist-date.utils';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 type DealsRouteProp = RouteProp<RootStackParamList, 'Deals'>;
@@ -44,28 +45,7 @@ type StatusTab = 'ALL' | 'PENDING' | 'RECEIVED';
 type SortOption = 'date_desc' | 'date_asc' | 'med_asc' | 'mr_asc';
 
 function formatDealDate(dateStr: string): string {
-  try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    const day = d.getDate();
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return `${day} ${months[d.getMonth()]} ${d.getFullYear()}`;
-  } catch {
-    return dateStr;
-  }
+  return formatUtcDateDisplay(dateStr);
 }
 
 export const DealsListScreen: React.FC = () => {
@@ -102,6 +82,12 @@ export const DealsListScreen: React.FC = () => {
 
   const isMountedRef = useRef<boolean>(true);
   const requestSeqRef = useRef<number>(0);
+  const updatingDealIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setFilterMedicineId(route.params?.medicineId);
+    setFilterMrId(route.params?.mrId);
+  }, [route.params?.medicineId, route.params?.mrId]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -200,50 +186,40 @@ export const DealsListScreen: React.FC = () => {
     });
   };
 
-  const handleToggleStatus = async (deal: PublicDeal) => {
-    const nextStatus: DealStatus =
-      deal.status === 'PENDING' ? 'RECEIVED' : 'PENDING';
-    const actionLabel =
-      nextStatus === 'RECEIVED' ? 'Mark as Received' : 'Revert to Pending';
+  const handleMarkReceived = async (deal: PublicDeal) => {
+    if (deal.status !== 'PENDING' || updatingDealIdsRef.current.has(deal.id)) return;
 
     Alert.alert(
-      actionLabel,
-      `Are you sure you want to change status to "${nextStatus}" for this deal (${deal.medicine.name})?`,
+      'Mark as Received',
+      `Are you sure you want to mark this deal (${deal.medicine.name}) as Received? This status change is final.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Confirm',
           onPress: async () => {
+            if (updatingDealIdsRef.current.has(deal.id)) return;
+            updatingDealIdsRef.current.add(deal.id);
             try {
-              const updated = await dealService.updateDealStatus(
-                deal.id,
-                nextStatus,
-              );
+              const updated = await dealService.updateDealStatus(deal.id, 'RECEIVED');
+              if (!isMountedRef.current) return;
               setDeals((prev) =>
-                prev.map((d) => (d.id === deal.id ? updated.deal : d)),
+                activeTab === 'PENDING'
+                  ? prev.filter((d) => d.id !== deal.id)
+                  : prev.map((d) => (d.id === deal.id ? updated.deal : d)),
               );
-              // Update local summary
-              setSummary((prev) => {
-                if (deal.status === 'PENDING' && nextStatus === 'RECEIVED') {
-                  return {
-                    ...prev,
-                    pending: Math.max(0, prev.pending - 1),
-                    received: prev.received + 1,
-                  };
-                }
-                if (deal.status === 'RECEIVED' && nextStatus === 'PENDING') {
-                  return {
-                    ...prev,
-                    received: Math.max(0, prev.received - 1),
-                    pending: prev.pending + 1,
-                  };
-                }
-                return prev;
-              });
+              setSummary((prev) => ({
+                ...prev,
+                pending: Math.max(0, prev.pending - 1),
+                received: prev.received + 1,
+              }));
             } catch (err) {
-              const msg =
-                err instanceof Error ? err.message : 'Failed to update status.';
-              Alert.alert('Error', msg);
+              if (isMountedRef.current) {
+                const msg =
+                  err instanceof Error ? err.message : 'Failed to update status.';
+                Alert.alert('Error', msg);
+              }
+            } finally {
+              updatingDealIdsRef.current.delete(deal.id);
             }
           },
         },
@@ -562,31 +538,20 @@ export const DealsListScreen: React.FC = () => {
 
                 {/* Card Actions Footer */}
                 <View style={styles.cardFooter}>
-                  {/* Status Toggle Button */}
-                  <TouchableOpacity
-                    style={[
-                      styles.actionPill,
-                      isPending ? styles.actionPillMarkReceived : styles.actionPillRevert,
-                    ]}
-                    onPress={() => handleToggleStatus(deal)}
-                    activeOpacity={0.7}
-                  >
-                    <Icon
-                      name={isPending ? 'check' : 'time'}
-                      size={13}
-                      color={isPending ? '#15803D' : '#64748B'}
-                    />
-                    <Text
-                      style={[
-                        styles.actionPillText,
-                        isPending
-                          ? styles.actionPillTextReceived
-                          : styles.actionPillTextRevert,
-                      ]}
+                  {/* Mark Received Button (PENDING deals only — RECEIVED/CANCELLED are terminal, AUD-017) */}
+                  {isPending ? (
+                    <TouchableOpacity
+                      style={[styles.actionPill, styles.actionPillMarkReceived]}
+                      onPress={() => handleMarkReceived(deal)}
+                      activeOpacity={0.7}
+                      testID={`deal-mark-received-${deal.id}`}
                     >
-                      {isPending ? 'Mark Received' : 'Revert to Pending'}
-                    </Text>
-                  </TouchableOpacity>
+                      <Icon name="check" size={13} color="#15803D" />
+                      <Text style={[styles.actionPillText, styles.actionPillTextReceived]}>
+                        Mark Received
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
 
                   {/* Contact MR Phone Action */}
                   {effectivePhone ? (

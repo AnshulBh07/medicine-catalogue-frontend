@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   AppScreen,
@@ -45,6 +45,15 @@ export const UserDetailsScreen: React.FC = () => {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isProcessingAction, setIsProcessingAction] = useState(false);
   const [actionMessage, setActionMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const isMountedRef = useRef(true);
+  const isActionBusyRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const isSelf = currentAdmin?.id === userId;
 
@@ -63,41 +72,51 @@ export const UserDetailsScreen: React.FC = () => {
     }
   }, [userId]);
 
-  useEffect(() => {
-    if (isAdmin) {
-      fetchUserDetails();
-    }
-  }, [fetchUserDetails, isAdmin]);
+  useFocusEffect(
+    useCallback(() => {
+      if (isAdmin) {
+        void fetchUserDetails();
+      }
+    }, [fetchUserDetails, isAdmin]),
+  );
 
   const handleToggleStatus = async () => {
-    if (!user) return;
+    if (!user || isActionBusyRef.current) return;
     if (isSelf && user.active) {
       Alert.alert('Protection Warning', 'You cannot deactivate your own administrator account.');
       setShowStatusDialog(false);
       return;
     }
 
+    isActionBusyRef.current = true;
     try {
       setIsProcessingAction(true);
       setActionMessage(null);
       const targetStatus = !user.active;
       const updated = await userAdminService.updateUserStatus(user.id, targetStatus);
-      setUser(updated);
-      setActionMessage({
-        text: `User account successfully ${targetStatus ? 'activated' : 'deactivated'}.`,
-        isError: false,
-      });
+      if (isMountedRef.current) {
+        setUser(updated);
+        setActionMessage({
+          text: `User account successfully ${targetStatus ? 'activated' : 'deactivated'}.`,
+          isError: false,
+        });
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update account status';
-      setActionMessage({ text: msg, isError: true });
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to update account status';
+        setActionMessage({ text: msg, isError: true });
+      }
     } finally {
-      setIsProcessingAction(false);
-      setShowStatusDialog(false);
+      isActionBusyRef.current = false;
+      if (isMountedRef.current) {
+        setIsProcessingAction(false);
+        setShowStatusDialog(false);
+      }
     }
   };
 
   const handleToggleRole = async () => {
-    if (!user) return;
+    if (!user || isActionBusyRef.current) return;
     const targetRole = user.role === 'ADMIN' ? 'EMPLOYEE' : 'ADMIN';
 
     if (isSelf && targetRole === 'EMPLOYEE') {
@@ -106,44 +125,60 @@ export const UserDetailsScreen: React.FC = () => {
       return;
     }
 
+    isActionBusyRef.current = true;
     try {
       setIsProcessingAction(true);
       setActionMessage(null);
       const updated = await userAdminService.updateUserRole(user.id, targetRole);
-      setUser(updated);
-      setActionMessage({
-        text: `User role successfully changed to ${targetRole}.`,
-        isError: false,
-      });
+      if (isMountedRef.current) {
+        setUser(updated);
+        setActionMessage({
+          text: `User role successfully changed to ${targetRole}.`,
+          isError: false,
+        });
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update user role';
-      setActionMessage({ text: msg, isError: true });
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to update user role';
+        setActionMessage({ text: msg, isError: true });
+      }
     } finally {
-      setIsProcessingAction(false);
-      setShowRoleDialog(false);
+      isActionBusyRef.current = false;
+      if (isMountedRef.current) {
+        setIsProcessingAction(false);
+        setShowRoleDialog(false);
+      }
     }
   };
 
   const handleDeleteUser = async () => {
-    if (!user) return;
+    if (!user || isActionBusyRef.current) return;
     if (isSelf) {
       Alert.alert('Protection Warning', 'You cannot delete your own administrator account.');
       setShowDeleteDialog(false);
       return;
     }
 
+    isActionBusyRef.current = true;
     try {
       setIsProcessingAction(true);
       setActionMessage(null);
       await userAdminService.deleteUser(user.id);
-      setShowDeleteDialog(false);
-      navigation.navigate('Users');
+      if (isMountedRef.current) {
+        setShowDeleteDialog(false);
+        navigation.navigate('Users');
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to delete user';
-      setActionMessage({ text: msg, isError: true });
-      setShowDeleteDialog(false);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to delete user';
+        setActionMessage({ text: msg, isError: true });
+        setShowDeleteDialog(false);
+      }
     } finally {
-      setIsProcessingAction(false);
+      isActionBusyRef.current = false;
+      if (isMountedRef.current) {
+        setIsProcessingAction(false);
+      }
     }
   };
 
@@ -513,8 +548,11 @@ export const UserDetailsScreen: React.FC = () => {
         confirmText={user.active ? 'Deactivate' : 'Activate'}
         cancelText="Cancel"
         isDestructive={user.active}
+        loading={isProcessingAction}
         onConfirm={handleToggleStatus}
-        onCancel={() => setShowStatusDialog(false)}
+        onCancel={() => {
+          if (!isProcessingAction) setShowStatusDialog(false);
+        }}
         testID="user-status-confirm-dialog"
       />
 
@@ -526,8 +564,11 @@ export const UserDetailsScreen: React.FC = () => {
         }?`}
         confirmText="Confirm Role Change"
         cancelText="Cancel"
+        loading={isProcessingAction}
         onConfirm={handleToggleRole}
-        onCancel={() => setShowRoleDialog(false)}
+        onCancel={() => {
+          if (!isProcessingAction) setShowRoleDialog(false);
+        }}
         testID="user-role-confirm-dialog"
       />
 
@@ -538,8 +579,11 @@ export const UserDetailsScreen: React.FC = () => {
         confirmText="Delete"
         cancelText="Cancel"
         isDestructive
+        loading={isProcessingAction}
         onConfirm={handleDeleteUser}
-        onCancel={() => setShowDeleteDialog(false)}
+        onCancel={() => {
+          if (!isProcessingAction) setShowDeleteDialog(false);
+        }}
         testID="user-delete-confirm-dialog"
       />
     </AppScreen>

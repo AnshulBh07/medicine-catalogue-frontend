@@ -28,10 +28,13 @@ export const AddMedicineScreen: React.FC<AddMedicineScreenProps> = ({ route: pro
   }
   const route = propRoute || hookRoute;
   const returnDealParams = route?.params?.returnDealParams;
+  const ocrReviewSessionId = route?.params?.ocrReviewSessionId;
 
   return (
     <MedicineForm
       mode="create"
+      ocrReviewSessionId={ocrReviewSessionId}
+      returnDealParams={returnDealParams}
       onSuccess={
         returnDealParams
           ? (medicine) => {

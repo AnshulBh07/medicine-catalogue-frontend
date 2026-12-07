@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Animated,
-  Dimensions,
   Easing,
   Modal,
   Platform,
@@ -11,6 +10,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
   type StyleProp,
   type TextStyle,
@@ -129,7 +129,7 @@ export const DropdownSelect = <T extends string | number | null>({
     };
   }, [isOpen, updatePosition]);
 
-  const windowDims = Dimensions.get('window');
+  const windowDims = useWindowDimensions();
   const layout = triggerLayout || {
     x: 16,
     y: 100,

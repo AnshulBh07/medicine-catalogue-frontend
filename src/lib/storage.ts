@@ -75,6 +75,7 @@ export interface MedicineDraft {
   gstPercent?: string;
   scheme: string;
   privateNotes: string;
+  isOcrOriginated?: boolean;
   savedAt: string;
 }
 

@@ -27,6 +27,8 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
   testID = 'selection-bottom-sheet-modal',
 }) => {
   const [modalVisible, setModalVisible] = useState(visible);
+  const modalVisibleRef = useRef(visible);
+  modalVisibleRef.current = modalVisible;
   const backdropAnim = useRef(new Animated.Value(0)).current;
   const panelAnim = useRef(new Animated.Value(0)).current;
   const isClosingRef = useRef(false);
@@ -79,7 +81,7 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
           activeAnimationRef.current = null;
         }
       });
-    } else if (modalVisible && !isClosingRef.current) {
+    } else if (modalVisibleRef.current && !isClosingRef.current) {
       isClosingRef.current = true;
       if (activeAnimationRef.current) {
         activeAnimationRef.current.stop();
@@ -112,7 +114,7 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
         }
       });
     }
-  }, [visible, modalVisible, backdropAnim, panelAnim]);
+  }, [visible, backdropAnim, panelAnim]);
 
   const shouldRender = visible || modalVisible;
   if (!shouldRender) {

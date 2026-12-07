@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { MedicineScannerModal } from '../src/screens/medicines/MedicineScannerModal';
 
 describe('MedicineScannerModal Component - Backdrop Fade and Panel Slide Separation', () => {
@@ -15,10 +15,6 @@ describe('MedicineScannerModal Component - Backdrop Fade and Panel Slide Separat
 
   beforeEach(() => {
     jest.clearAllMocks();
-  });
-
-  afterEach(() => {
-    cleanup();
   });
 
   it('1. does not render when visible is false', async () => {
@@ -84,7 +80,7 @@ describe('MedicineScannerModal Component - Backdrop Fade and Panel Slide Separat
       <MedicineScannerModal {...defaultProps} visible={true} onClose={onClose} />
     );
 
-    fireEvent.press(screen.getByTestId('scanner-modal-backdrop'));
+    await fireEvent.press(screen.getByTestId('scanner-modal-backdrop'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -94,7 +90,7 @@ describe('MedicineScannerModal Component - Backdrop Fade and Panel Slide Separat
       <MedicineScannerModal {...defaultProps} visible={true} onClose={onClose} />
     );
 
-    fireEvent.press(screen.getByTestId('btn-close-scanner-modal'));
+    await fireEvent.press(screen.getByTestId('btn-close-scanner-modal'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -126,19 +122,19 @@ describe('MedicineScannerModal Component - Backdrop Fade and Panel Slide Separat
     expect(screen.getByText('Back / Composition')).toBeTruthy();
 
     // Camera button
-    fireEvent.press(screen.getByTestId('btn-capture-camera'));
+    await fireEvent.press(screen.getByTestId('btn-capture-camera'));
     expect(onCapturePhoto).toHaveBeenCalledWith('camera');
 
     // Gallery button
-    fireEvent.press(screen.getByTestId('btn-capture-gallery'));
+    await fireEvent.press(screen.getByTestId('btn-capture-gallery'));
     expect(onCapturePhoto).toHaveBeenCalledWith('library');
 
     // Remove photo 0
-    fireEvent.press(screen.getByTestId('remove-photo-0'));
+    await fireEvent.press(screen.getByTestId('remove-photo-0'));
     expect(onRemovePhoto).toHaveBeenCalledWith(0);
 
     // Process button
-    fireEvent.press(screen.getByTestId('btn-process-photos'));
+    await fireEvent.press(screen.getByTestId('btn-process-photos'));
     expect(onProcessPhotos).toHaveBeenCalledTimes(1);
   });
 
@@ -159,14 +155,79 @@ describe('MedicineScannerModal Component - Backdrop Fade and Panel Slide Separat
     });
 
     // Close button disabled
-    fireEvent.press(screen.getByTestId('btn-close-scanner-modal'));
+    await fireEvent.press(screen.getByTestId('btn-close-scanner-modal'));
     expect(onClose).not.toHaveBeenCalled();
 
     // Backdrop tap ignored
-    fireEvent.press(screen.getByTestId('scanner-modal-backdrop'));
+    await fireEvent.press(screen.getByTestId('scanner-modal-backdrop'));
     expect(onClose).not.toHaveBeenCalled();
 
     // Extracting loading state displayed
     expect(screen.getByText('Extracting text & details...')).toBeTruthy();
+  });
+
+  it('8. displays recognized on-device text result with retry and close actions', async () => {
+    const onRetryScan = jest.fn();
+    const onClose = jest.fn();
+
+    const { getByTestId, getByText } = await render(
+      <MedicineScannerModal
+        {...defaultProps}
+        visible={true}
+        onClose={onClose}
+        onRetryScan={onRetryScan}
+        recognitionResult={{
+          text: 'DOLO-650\nParacetamol 650mg\nMRP Rs. 34.15',
+          blocks: [
+            {
+              text: 'DOLO-650\nParacetamol 650mg',
+              frame: { left: 10, top: 10, width: 200, height: 60 },
+              lines: [
+                { text: 'DOLO-650', elements: [], recognizedLanguages: ['en'] },
+                { text: 'Paracetamol 650mg', elements: [], recognizedLanguages: ['en'] },
+              ],
+              recognizedLanguages: ['en'],
+            },
+            {
+              text: 'MRP Rs. 34.15',
+              frame: { left: 10, top: 80, width: 150, height: 30 },
+              lines: [{ text: 'MRP Rs. 34.15', elements: [], recognizedLanguages: ['en'] }],
+              recognizedLanguages: ['en'],
+            },
+          ],
+          images: [
+            {
+              imageUri: 'file:///cache/dolo.jpg',
+              label: 'Front Packaging',
+              text: 'DOLO-650\nParacetamol 650mg\nMRP Rs. 34.15',
+              blocks: [],
+              lineCount: 3,
+              durationMs: 120,
+            },
+          ],
+          photosProcessed: 1,
+          totalBlocks: 2,
+          totalLines: 3,
+          durationMs: 120,
+          engine: 'mlkit-on-device',
+          script: 'Latin',
+        }}
+      />
+    );
+
+    await waitFor(() => {
+      expect(getByTestId('scanner-ocr-result')).toBeTruthy();
+    });
+    expect(getByText('Recognized On-Device (Offline)')).toBeTruthy();
+    expect(getByTestId('scanner-recognized-text').props.children).toBe(
+      'DOLO-650\nParacetamol 650mg\nMRP Rs. 34.15',
+    );
+    expect(getByTestId('scanner-ocr-stats')).toBeTruthy();
+
+    await fireEvent.press(getByTestId('btn-retry-scan'));
+    expect(onRetryScan).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(getByTestId('btn-close-result'));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

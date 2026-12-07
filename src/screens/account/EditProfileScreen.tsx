@@ -24,6 +24,7 @@ import {
 } from '../../components';
 import { useAuth } from '../../features/auth';
 import {
+  cleanupMedicinePackagingImage,
   uploadProfileImage,
   type SelectedMedicineImage,
 } from '../../services/image-upload.service';
@@ -47,6 +48,15 @@ export const EditProfileScreen: React.FC = () => {
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const initializedRef = React.useRef(false);
+  const isSubmittingRef = React.useRef(false);
+  const isMountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   React.useEffect(() => {
     if (user && !initializedRef.current) {
@@ -156,6 +166,13 @@ export const EditProfileScreen: React.FC = () => {
     }
 
     const trimmedEmail = email.trim();
+    const trimmedPhone = phone.trim();
+
+    if (!trimmedEmail && !trimmedPhone) {
+      errors.email = 'Either email address or phone number is required';
+      errors.phone = 'Either phone number or email address is required';
+    }
+
     if (trimmedEmail) {
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(trimmedEmail)) {
@@ -163,7 +180,6 @@ export const EditProfileScreen: React.FC = () => {
       }
     }
 
-    const trimmedPhone = phone.trim();
     if (trimmedPhone) {
       if (trimmedPhone.length < 7 || trimmedPhone.length > 20) {
         errors.phone = 'Phone number must be between 7 and 20 digits';
@@ -175,25 +191,31 @@ export const EditProfileScreen: React.FC = () => {
   };
 
   const handleSave = async () => {
+    if (isSubmittingRef.current) return;
     setGeneralError(null);
 
     if (!validate()) {
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
+
+    let uploadedAvatar: { publicUrl: string; objectKey: string } | null = null;
 
     try {
       let finalImageUrl: string | null | undefined = undefined;
 
       if (selectedImage) {
         try {
-          const uploadRes = await uploadProfileImage(selectedImage);
-          finalImageUrl = uploadRes.publicUrl;
+          uploadedAvatar = await uploadProfileImage(selectedImage);
+          finalImageUrl = uploadedAvatar.publicUrl;
         } catch (uploadErr) {
-          const msg = uploadErr instanceof Error ? uploadErr.message : 'Image upload failed';
-          setGeneralError(`Image Upload Failed: ${msg}. Please try again.`);
-          setIsSubmitting(false);
+          if (isMountedRef.current) {
+            const msg = uploadErr instanceof Error ? uploadErr.message : 'Image upload failed';
+            setGeneralError(`Image Upload Failed: ${msg}. Please try again.`);
+            setIsSubmitting(false);
+          }
           return;
         }
       } else if (removeExistingImage) {
@@ -209,17 +231,31 @@ export const EditProfileScreen: React.FC = () => {
 
       await updateUser(updatedUser);
 
-      Alert.alert('Success', 'Profile updated successfully', [
-        {
-          text: 'OK',
-          onPress: () => navigation.goBack(),
-        },
-      ]);
+      if (isMountedRef.current) {
+        Alert.alert('Success', 'Profile updated successfully', [
+          {
+            text: 'OK',
+            onPress: () => navigation.goBack(),
+          },
+        ]);
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update profile';
-      setGeneralError(msg);
+      // Clean up newly uploaded R2 avatar if profile update failed (AUD-042)
+      if (uploadedAvatar) {
+        void cleanupMedicinePackagingImage({
+          objectKey: uploadedAvatar.objectKey,
+          publicUrl: uploadedAvatar.publicUrl,
+        });
+      }
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to update profile';
+        setGeneralError(msg);
+      }
     } finally {
-      setIsSubmitting(false);
+      isSubmittingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 

@@ -809,15 +809,15 @@ describe('AddMedicineScreen - Cloudflare R2 Image Upload & Form Verification', (
 
     await waitFor(() => expect(screen.getByTestId('input-expiry-date')).toBeTruthy());
 
-    // 1. Fill basic fields
-    await act(async () => {
-      fireEvent.changeText(screen.getByTestId('input-medicine-name'), 'Batch Date Tested Medicine');
-    });
-    await waitFor(() => expect(screen.getByDisplayValue('Batch Date Tested Medicine')).toBeTruthy());
+    // 1. Fill basic fields (explicit batch number required when setting expiry date — no fabricated BATCH-2026-001)
+    await waitFor(() => expect(screen.getByDisplayValue('Acme Pharma Ltd.')).toBeTruthy());
 
     await act(async () => {
+      fireEvent.changeText(screen.getByTestId('input-medicine-name'), 'Batch Date Tested Medicine');
+      fireEvent.changeText(screen.getByTestId('input-batch-number'), 'BATCH-MAY-01');
       fireEvent.changeText(screen.getByTestId('input-mrp'), '200.00');
     });
+    await waitFor(() => expect(screen.getByDisplayValue('Batch Date Tested Medicine')).toBeTruthy());
 
     // 2. Open expiry date MonthYearSelector modal
     await act(async () => {
@@ -845,7 +845,7 @@ describe('AddMedicineScreen - Cloudflare R2 Image Upload & Form Verification', (
         expect.objectContaining({
           name: 'Batch Date Tested Medicine',
           firstBatch: expect.objectContaining({
-            expiryDate: expect.stringMatching(/^\d{4}-05-01$/),
+            expiryDate: expect.stringMatching(/^\d{4}-05-31$/),
           }),
         }),
       );

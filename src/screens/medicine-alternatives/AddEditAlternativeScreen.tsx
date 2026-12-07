@@ -52,6 +52,7 @@ export const AddEditAlternativeScreen: React.FC = () => {
   const [isPickerLoading, setIsPickerLoading] = useState(false);
 
   const isMountedRef = useRef(true);
+  const isSavingRef = useRef(false);
   const pickerRequestSeqRef = useRef(0);
   const pickerAbortRef = useRef<AbortController | null>(null);
   const pickerSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -123,59 +124,56 @@ export const AddEditAlternativeScreen: React.FC = () => {
         }
 
         if (groupStatus?.doNotUse) {
-          // Fetch full medicine objects for alternatives
-          const altMeds: PublicMedicine[] = [];
-          for (const item of groupStatus.doNotUse.alternatives) {
-            try {
-              const medRes = await apiClient.get<{ medicine: PublicMedicine }>(
-                `/medicines/${item.medicine.id}`,
-              );
-              if (medRes?.medicine) {
-                altMeds.push(medRes.medicine);
-              }
-            } catch {
-              // Fallback with summary data
-              altMeds.push({
-                id: item.medicine.id,
-                name: item.medicine.name,
-                form: item.medicine.form,
-                packQuantity: item.medicine.packQuantity,
-                packUnit: item.medicine.packUnit as PublicMedicine['packUnit'],
-                active: item.medicine.active,
-                composition: {
-                  id: '',
-                  displayText: item.medicine.compositionText,
-                },
-                manufacturer: { id: '', name: '' },
-                shortDescription: null,
-                imageUrl: null,
-                uses: null,
-                recommendedAgeGroup: null,
-                directions: null,
-                warnings: null,
-                storageInstructions: null,
-                barcode: null,
-                prescriptionRequired: false,
-                mr: null,
-                createdAt: '',
-                updatedAt: '',
-              });
-            }
+          // Build alternative items directly from group summary without sequential N+1 GET calls (AUD-047)
+          const altMeds: PublicMedicine[] = groupStatus.doNotUse.alternatives.map((item) => ({
+            id: item.medicine.id,
+            name: item.medicine.name,
+            form: item.medicine.form,
+            packQuantity: item.medicine.packQuantity,
+            packUnit: item.medicine.packUnit as PublicMedicine['packUnit'],
+            active: item.medicine.active,
+            composition: {
+              id: '',
+              displayText: item.medicine.compositionText,
+            },
+            manufacturer: { id: '', name: '' },
+            shortDescription: null,
+            imageUrl: null,
+            uses: null,
+            recommendedAgeGroup: null,
+            directions: null,
+            warnings: null,
+            storageInstructions: null,
+            barcode: null,
+            prescriptionRequired: false,
+            mr: null,
+            createdAt: '',
+            updatedAt: '',
+          }));
+          if (isMountedRef.current) {
+            setSelectedAlternatives(altMeds);
           }
-          setSelectedAlternatives(altMeds);
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Failed to load alternative data';
-        setErrorMessage(msg);
+        if (isMountedRef.current) {
+          const msg = err instanceof Error ? err.message : 'Failed to load alternative data';
+          setErrorMessage(msg);
+        }
       } finally {
-        setIsLoading(false);
+        if (isMountedRef.current) {
+          setIsLoading(false);
+        }
       }
     };
 
     void loadExistingGroup();
-  }, [sourceMedicineId, route.params?.initialSourceMedicine]);
+  }, [isAdmin, sourceMedicineId, route.params?.initialSourceMedicine]);
 
   const openPicker = (mode: 'source' | 'alternative') => {
+    if (pickerSearchTimerRef.current) {
+      clearTimeout(pickerSearchTimerRef.current);
+      pickerSearchTimerRef.current = null;
+    }
     setPickerMode(mode);
     setPickerSearch('');
     setPickerModalVisible(true);
@@ -212,6 +210,7 @@ export const AddEditAlternativeScreen: React.FC = () => {
   };
 
   const handleSave = async () => {
+    if (isSavingRef.current) return;
     setErrorMessage(null);
 
     if (!sourceMedicine) {
@@ -226,6 +225,7 @@ export const AddEditAlternativeScreen: React.FC = () => {
 
     const alternativeIds = selectedAlternatives.map((a) => a.id);
 
+    isSavingRef.current = true;
     try {
       setIsSaving(true);
       if (isEditMode) {
@@ -239,12 +239,19 @@ export const AddEditAlternativeScreen: React.FC = () => {
         });
       }
 
-      navigation.goBack();
+      if (isMountedRef.current) {
+        navigation.goBack();
+      }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save medicine alternatives';
-      setErrorMessage(msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to save medicine alternatives';
+        setErrorMessage(msg);
+      }
     } finally {
-      setIsSaving(false);
+      isSavingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 

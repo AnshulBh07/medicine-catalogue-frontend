@@ -10,6 +10,7 @@ import { AddMedicineScreen } from '../screens/medicines/AddMedicineScreen';
 import { EditMedicineScreen } from '../screens/medicines/EditMedicineScreen';
 import { MedicineDetailsScreen } from '../screens/medicines/MedicineDetailsScreen';
 import { MedicinesScreen } from '../screens/medicines/MedicinesScreen';
+import { OcrReviewScreen } from '../screens/medicines/OcrReviewScreen';
 import {
   AddMrScreen,
   EditMrScreen,
@@ -81,6 +82,7 @@ export const AppNavigator: React.FC = () => {
       {isAdmin ? (
         <>
           <Stack.Screen name="AddMedicine" component={AddMedicineScreen} />
+          <Stack.Screen name="OcrReview" component={OcrReviewScreen} />
           <Stack.Screen name="EditMedicine" component={EditMedicineScreen} />
           <Stack.Screen name="AddMr" component={AddMrScreen} />
           <Stack.Screen name="EditMr" component={EditMrScreen} />

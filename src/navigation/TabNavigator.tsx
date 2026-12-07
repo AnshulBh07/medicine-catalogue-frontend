@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, type IconName } from '../components/Icon';
 import { DashboardScreen } from '../screens/dashboard/DashboardScreen';
 import { MedicinesScreen } from '../screens/medicines/MedicinesScreen';
@@ -12,6 +13,9 @@ import type { AppTabsParamList } from '../types/navigation';
 const Tab = createBottomTabNavigator<AppTabsParamList>();
 
 export const TabNavigator: React.FC = () => {
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(0, insets.bottom);
+
   return (
     <Tab.Navigator
       initialRouteName="DashboardTab"
@@ -19,7 +23,13 @@ export const TabNavigator: React.FC = () => {
         headerShown: false,
         tabBarActiveTintColor: '#134636',
         tabBarInactiveTintColor: '#64748B',
-        tabBarStyle: styles.tabBar,
+        tabBarStyle: [
+          styles.tabBar,
+          {
+            height: 68 + bottomInset,
+            paddingBottom: Math.max(8, bottomInset),
+          },
+        ],
         tabBarLabelStyle: styles.tabLabel,
         tabBarIcon: ({ focused }) => {
           let iconName: IconName = 'dashboard';

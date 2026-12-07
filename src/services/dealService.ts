@@ -42,8 +42,9 @@ export const dealService = {
     medicineId: string,
     mrId: string,
   ): Promise<{ hasPendingDeal: boolean; deal: PublicDeal | null }> {
+    const query = new URLSearchParams({ medicineId, mrId });
     return apiClient.get<{ hasPendingDeal: boolean; deal: PublicDeal | null }>(
-      `/deals/check-pending?medicineId=${medicineId}&mrId=${mrId}`,
+      `/deals/check-pending?${query.toString()}`,
     );
   },
 

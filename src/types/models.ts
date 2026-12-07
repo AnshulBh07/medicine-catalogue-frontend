@@ -291,6 +291,7 @@ export interface AttendanceDashboardSummary {
 
 export interface EmployeeAttendanceDetailResult {
   user: PublicUser;
+  shiftType?: 'FULL_DAY' | 'HALF_DAY';
   year: number;
   month: number;
   workingDays: number;

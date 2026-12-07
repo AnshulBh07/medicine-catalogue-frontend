@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -9,11 +9,12 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Button, Card, FormField, Icon, TextInput } from '../../components';
-import { apiClient } from '../../services/api-client';
+import { Button, Card, ErrorState, FormField, Icon, TextInput } from '../../components';
+import { apiClient, ApiError } from '../../services/api-client';
 import { borderRadius, colors, fontSizes, fontWeights, spacing, theme } from '../../theme';
 import type { PublicBatch, PublicCommercialDetails, PublicMedicine } from '../../types/models';
 import { calculateCommercialMetrics, formatScheme } from '../../utils/commercial.utils';
+import { parseStrictDecimal } from '../../utils/validation.utils';
 
 export interface CommercialDetailsModalProps {
   visible: boolean;
@@ -43,20 +44,49 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
   const [privateNotes, setPrivateNotes] = useState<string>('');
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const loadSeqRef = useRef<number>(0);
+  const isSubmittingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const isNotFoundError = (err: unknown): boolean => {
+    if (err instanceof ApiError && err.statusCode === 404) return true;
+    if (err instanceof Error && /NOT_FOUND/i.test(err.message)) return true;
+    return false;
+  };
 
   const loadCommercialData = async () => {
     if (!medicine?.id) return;
+    const seq = ++loadSeqRef.current;
     setIsLoading(true);
     setFormError(null);
+    setLoadError(null);
 
     try {
-      const [commRes, batchesRes] = await Promise.all([
+      let commRes: { commercialDetails: PublicCommercialDetails } | null = null;
+      let commLoadError: unknown = null;
+
+      const [, batchesRes] = await Promise.all([
         apiClient
           .get<{ commercialDetails: PublicCommercialDetails }>(
             `/medicines/${medicine.id}/commercial-details`,
           )
-          .catch(() => null),
+          .then((res) => {
+            commRes = res;
+          })
+          .catch((err) => {
+            if (!isNotFoundError(err)) {
+              commLoadError = err;
+            }
+          }),
         apiClient
           .get<{ batches: PublicBatch[] }>(
             `/batches?medicineId=${medicine.id}`,
@@ -64,14 +94,28 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
           .catch(() => null),
       ]);
 
+      if (!isMountedRef.current || seq !== loadSeqRef.current) return;
+
       if (batchesRes && Array.isArray(batchesRes.batches)) {
         setBatches(batchesRes.batches);
       } else {
         setBatches([]);
       }
 
-      if (commRes && commRes.commercialDetails) {
-        const cd = commRes.commercialDetails;
+      if (commLoadError) {
+        const msg =
+          commLoadError instanceof Error
+            ? commLoadError.message
+            : 'Failed to load commercial details. Please retry.';
+        setLoadError(msg);
+        setDetails(null);
+        setIsEditing(false);
+        return;
+      }
+
+      const resolvedComm = commRes as { commercialDetails?: PublicCommercialDetails } | null;
+      if (resolvedComm && resolvedComm.commercialDetails) {
+        const cd = resolvedComm.commercialDetails;
         setDetails(cd);
         setPurchaseRate(String(cd.purchaseRate));
         setMrp(String(cd.mrp));
@@ -79,6 +123,7 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
         setGstPercent(String(cd.gstPercent ?? 0));
         setScheme(formatScheme(cd.scheme) === 'None' ? '' : formatScheme(cd.scheme));
         setPrivateNotes(cd.privateNotes || '');
+        setIsEditing(false);
       } else {
         setDetails(null);
         setPurchaseRate('');
@@ -87,33 +132,37 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
         setGstPercent('0');
         setScheme('');
         setPrivateNotes('');
-        setIsEditing(true); // Automatically enter edit mode if no commercial details exist
+        setIsEditing(true); // Automatically enter edit mode only on confirmed 404 (no record yet)
       }
-    } catch {
+    } catch (err) {
+      if (!isMountedRef.current || seq !== loadSeqRef.current) return;
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to load commercial details. Please retry.';
+      setLoadError(msg);
       setDetails(null);
-      setPurchaseRate('');
-      setMrp(medicine.mrp ? String(medicine.mrp) : '');
-      setDiscountPercent('0');
-      setGstPercent('0');
-      setScheme('');
-      setPrivateNotes('');
-      setIsEditing(true);
+      setIsEditing(false);
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && seq === loadSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     if (!visible || !medicine?.id) {
+      loadSeqRef.current += 1;
       setDetails(null);
       setBatches([]);
       setSelectedBatch(null);
       setIsEditing(false);
       setFormError(null);
+      setLoadError(null);
       return;
     }
 
-    loadCommercialData();
+    void loadCommercialData();
   }, [visible, medicine?.id, medicine?.mrp]);
 
   const numPurchase = parseFloat(purchaseRate) || 0;
@@ -145,33 +194,42 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
   };
 
   const handleSave = async () => {
-    if (!medicine?.id) return;
+    if (!medicine?.id || isSubmittingRef.current) return;
 
-    if (!purchaseRate.trim() || isNaN(Number(purchaseRate)) || Number(purchaseRate) < 0) {
-      setFormError('Valid purchase rate is required');
+    const parsedPurchaseRate = parseStrictDecimal(purchaseRate, { min: 0, maxDecimals: 2 });
+    if (!parsedPurchaseRate.valid) {
+      setFormError('Valid purchase rate is required (up to 2 decimal places)');
       return;
     }
-    if (!mrp.trim() || isNaN(Number(mrp)) || Number(mrp) <= 0) {
-      setFormError('Valid MRP is required');
+    const parsedMrp = parseStrictDecimal(mrp, { allowZero: false, maxDecimals: 2 });
+    if (!parsedMrp.valid) {
+      setFormError('Valid MRP is required (up to 2 decimal places)');
       return;
     }
-    if (isNaN(Number(discountPercent)) || Number(discountPercent) < 0 || Number(discountPercent) > 100) {
-      setFormError('Discount percent must be between 0 and 100');
+    const parsedDiscount = discountPercent.trim()
+      ? parseStrictDecimal(discountPercent, { min: 0, max: 100, maxDecimals: 2 })
+      : { valid: true as const, value: 0 };
+    if (!parsedDiscount.valid) {
+      setFormError('Discount percent must be between 0 and 100 (up to 2 decimal places)');
       return;
     }
-    if (isNaN(Number(gstPercent)) || Number(gstPercent) < 0 || Number(gstPercent) > 100) {
-      setFormError('GST percent must be between 0 and 100');
+    const parsedGst = gstPercent.trim()
+      ? parseStrictDecimal(gstPercent, { min: 0, max: 100, maxDecimals: 2 })
+      : { valid: true as const, value: 0 };
+    if (!parsedGst.valid) {
+      setFormError('GST percent must be between 0 and 100 (up to 2 decimal places)');
       return;
     }
 
     setFormError(null);
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
 
     const payload = {
-      purchaseRate: Number(purchaseRate),
-      mrp: Number(mrp),
-      discountPercent: Number(discountPercent) || 0,
-      gstPercent: Number(gstPercent) || 0,
+      purchaseRate: parsedPurchaseRate.value,
+      mrp: parsedMrp.value,
+      discountPercent: parsedDiscount.value,
+      gstPercent: parsedGst.value,
       scheme: scheme.trim() ? scheme.trim() : null,
       privateNotes: privateNotes.trim() ? privateNotes.trim() : null,
     };
@@ -179,15 +237,21 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
     try {
       let savedDetails: PublicCommercialDetails;
       if (selectedBatch?.id) {
-        const res = await apiClient.patch<{ commercialDetails: PublicCommercialDetails }>(
-          `/batches/${selectedBatch.id}/commercial-details`,
-          payload,
-        ).catch(async () => {
-          return apiClient.post<{ commercialDetails: PublicCommercialDetails }>(
+        const res = await apiClient
+          .patch<{ commercialDetails: PublicCommercialDetails }>(
             `/batches/${selectedBatch.id}/commercial-details`,
             payload,
-          );
-        });
+          )
+          .catch(async (patchErr) => {
+            // AUD-020: Only fall back to POST when PATCH confirms 404 (record does not exist yet).
+            if (!isNotFoundError(patchErr)) {
+              throw patchErr;
+            }
+            return apiClient.post<{ commercialDetails: PublicCommercialDetails }>(
+              `/batches/${selectedBatch.id}/commercial-details`,
+              payload,
+            );
+          });
         savedDetails = res.commercialDetails;
       } else if (details?.id) {
         const res = await apiClient.patch<{ commercialDetails: PublicCommercialDetails }>(
@@ -202,16 +266,22 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
         );
         savedDetails = res.commercialDetails;
       }
+      if (!isMountedRef.current) return;
       setDetails(savedDetails);
       setIsEditing(false);
       setSelectedBatch(null);
       if (onSuccess) onSuccess(savedDetails);
       onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to save commercial details';
-      setFormError(msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to save commercial details';
+        setFormError(msg);
+      }
     } finally {
-      setIsSubmitting(false);
+      isSubmittingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -269,6 +339,13 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
                 <ActivityIndicator size="large" color={colors.primary} />
                 <Text style={styles.loadingText}>Fetching commercial pricing & schemes...</Text>
               </View>
+            ) : loadError ? (
+              <ErrorState
+                title="Failed to Load Pricing"
+                message={loadError}
+                onRetry={() => void loadCommercialData()}
+                testID="commercial-modal-load-error"
+              />
             ) : isEditing ? (
               /* Edit / Create Form */
               <View style={styles.formContainer}>

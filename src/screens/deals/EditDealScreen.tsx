@@ -26,6 +26,7 @@ import type { DealStatus, PublicDeal } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
 import { formatScheme } from '../../utils/commercial.utils';
 import { parseValidDealDateIso } from '../../utils/deal-date.utils';
+import { parseStrictDecimal } from '../../utils/validation.utils';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 type EditDealRouteProp = RouteProp<RootStackParamList, 'EditDeal'>;
@@ -51,6 +52,7 @@ export const EditDealScreen: React.FC = () => {
   const [notes, setNotes] = useState<string>('');
 
   const isMountedRef = useRef<boolean>(true);
+  const isSavingRef = useRef<boolean>(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -100,11 +102,11 @@ export const EditDealScreen: React.FC = () => {
   }, [isAdmin, loadDeal]);
 
   const validateAndSave = async () => {
-    if (!deal) return;
+    if (!deal || isSavingRef.current) return;
 
-    const mrpNum = parseFloat(agreedMrp);
-    if (isNaN(mrpNum) || mrpNum <= 0) {
-      Alert.alert('Invalid MRP', 'Please enter a valid MRP.');
+    const mrpParsed = parseStrictDecimal(agreedMrp, { allowZero: false, maxDecimals: 2 });
+    if (!mrpParsed.valid) {
+      Alert.alert('Invalid MRP', 'Please enter a valid MRP (up to 2 decimal places).');
       return;
     }
 
@@ -113,10 +115,14 @@ export const EditDealScreen: React.FC = () => {
       Alert.alert('Required Field', 'Please enter the agreed trade scheme.');
       return;
     }
+    if (schemeTrimmed.length > 100) {
+      Alert.alert('Invalid Scheme', 'Agreed trade scheme must not exceed 100 characters.');
+      return;
+    }
 
-    const discountNum = parseFloat(agreedBillDiscount);
-    if (isNaN(discountNum) || discountNum < 0 || discountNum > 100) {
-      Alert.alert('Invalid Discount', 'Please enter a valid discount percentage (0 - 100).');
+    const discountParsed = parseStrictDecimal(agreedBillDiscount, { min: 0, max: 100, maxDecimals: 2 });
+    if (!discountParsed.valid) {
+      Alert.alert('Invalid Discount', 'Please enter a valid discount percentage (0 - 100, up to 2 decimal places).');
       return;
     }
 
@@ -133,26 +139,35 @@ export const EditDealScreen: React.FC = () => {
       parsedDealDateIso = validIso;
     }
 
+    const isTerminalStatus = deal.status !== 'PENDING';
+    isSavingRef.current = true;
     setIsSaving(true);
     try {
       await dealService.updateDeal(deal.id, {
-        agreedMrp: mrpNum,
+        agreedMrp: mrpParsed.value,
         agreedScheme: schemeTrimmed,
-        agreedBillDiscount: discountNum,
+        agreedBillDiscount: discountParsed.value,
         mrPhoneSnapshot: mrPhoneSnapshot.trim() || null,
-        status: deliveryStatus,
+        ...(isTerminalStatus ? {} : { status: deliveryStatus }),
         dealDate: parsedDealDateIso,
         notes: notes.trim() || null,
       });
 
-      Alert.alert('Deal Updated', 'The agreed deal has been successfully updated.', [
-        { text: 'OK', onPress: () => navigation.goBack() },
-      ]);
+      if (isMountedRef.current) {
+        Alert.alert('Deal Updated', 'The agreed deal has been successfully updated.', [
+          { text: 'OK', onPress: () => navigation.goBack() },
+        ]);
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update deal.';
-      Alert.alert('Error', msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to update deal.';
+        Alert.alert('Error', msg);
+      }
     } finally {
-      setIsSaving(false);
+      isSavingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -306,55 +321,113 @@ export const EditDealScreen: React.FC = () => {
               placeholderTextColor="#94A3B8"
             />
 
-            {/* Delivery Status */}
+            {/* Delivery Status (AUD-017: terminal RECEIVED/CANCELLED deals are locked) */}
             <Text style={[styles.inputLabel, { marginTop: 12 }]}>
               Delivery Status
             </Text>
-            <View style={styles.statusToggleGroup}>
-              <TouchableOpacity
+            {deal.status !== 'PENDING' ? (
+              <View
                 style={[
                   styles.statusOptionButton,
-                  deliveryStatus === 'PENDING' && styles.statusOptionPendingActive,
+                  deal.status === 'RECEIVED'
+                    ? styles.statusOptionReceivedActive
+                    : { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
                 ]}
-                onPress={() => setDeliveryStatus('PENDING')}
+                testID="edit-deal-status-locked"
               >
                 <Icon
-                  name="time"
+                  name={deal.status === 'RECEIVED' ? 'check' : 'close'}
                   size={14}
-                  color={deliveryStatus === 'PENDING' ? '#B45309' : '#64748B'}
+                  color={deal.status === 'RECEIVED' ? '#15803D' : '#B91C1C'}
                 />
                 <Text
                   style={[
                     styles.statusOptionText,
-                    deliveryStatus === 'PENDING' && styles.statusOptionTextPending,
+                    deal.status === 'RECEIVED'
+                      ? styles.statusOptionTextReceived
+                      : { color: '#B91C1C' },
                   ]}
                 >
-                  Pending Delivery
+                  {deal.status === 'RECEIVED'
+                    ? 'Medicine Received (Final)'
+                    : 'Deal Cancelled (Final)'}
                 </Text>
-              </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.statusToggleGroup}>
+                <TouchableOpacity
+                  style={[
+                    styles.statusOptionButton,
+                    deliveryStatus === 'PENDING' && styles.statusOptionPendingActive,
+                  ]}
+                  onPress={() => setDeliveryStatus('PENDING')}
+                  testID="edit-deal-status-pending"
+                >
+                  <Icon
+                    name="time"
+                    size={14}
+                    color={deliveryStatus === 'PENDING' ? '#B45309' : '#64748B'}
+                  />
+                  <Text
+                    style={[
+                      styles.statusOptionText,
+                      deliveryStatus === 'PENDING' && styles.statusOptionTextPending,
+                    ]}
+                  >
+                    Pending
+                  </Text>
+                </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[
-                  styles.statusOptionButton,
-                  deliveryStatus === 'RECEIVED' && styles.statusOptionReceivedActive,
-                ]}
-                onPress={() => setDeliveryStatus('RECEIVED')}
-              >
-                <Icon
-                  name="check"
-                  size={14}
-                  color={deliveryStatus === 'RECEIVED' ? '#15803D' : '#64748B'}
-                />
-                <Text
+                <TouchableOpacity
                   style={[
-                    styles.statusOptionText,
-                    deliveryStatus === 'RECEIVED' && styles.statusOptionTextReceived,
+                    styles.statusOptionButton,
+                    deliveryStatus === 'RECEIVED' && styles.statusOptionReceivedActive,
                   ]}
+                  onPress={() => setDeliveryStatus('RECEIVED')}
+                  testID="edit-deal-status-received"
                 >
-                  Medicine Received
-                </Text>
-              </TouchableOpacity>
-            </View>
+                  <Icon
+                    name="check"
+                    size={14}
+                    color={deliveryStatus === 'RECEIVED' ? '#15803D' : '#64748B'}
+                  />
+                  <Text
+                    style={[
+                      styles.statusOptionText,
+                      deliveryStatus === 'RECEIVED' && styles.statusOptionTextReceived,
+                    ]}
+                  >
+                    Received
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.statusOptionButton,
+                    deliveryStatus === 'CANCELLED' && {
+                      backgroundColor: '#FEF2F2',
+                      borderColor: '#FECACA',
+                    },
+                  ]}
+                  onPress={() => setDeliveryStatus('CANCELLED')}
+                  testID="edit-deal-status-cancelled"
+                >
+                  <Icon
+                    name="close"
+                    size={14}
+                    color={deliveryStatus === 'CANCELLED' ? '#B91C1C' : '#64748B'}
+                  />
+                  <Text
+                    style={[
+                      styles.statusOptionText,
+                      deliveryStatus === 'CANCELLED' && { color: '#B91C1C' },
+                    ]}
+                  >
+                    Cancelled
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             {/* Deal Date */}
             <Text style={[styles.inputLabel, { marginTop: 12 }]}>

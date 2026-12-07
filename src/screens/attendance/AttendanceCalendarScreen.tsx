@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   RefreshControl,
@@ -20,6 +20,7 @@ import {
 import { useAuth } from '../../features/auth';
 import { attendanceService } from '../../services/attendanceService';
 import { colors, fontSizes, fontWeights, theme } from '../../theme';
+import { getIstDateParts } from '../../utils/ist-date.utils';
 import type {
   AttendanceRecord,
   AttendanceStatus,
@@ -63,28 +64,46 @@ export const AttendanceCalendarScreen: React.FC = () => {
   const { isAdmin } = useAuth();
 
   const userId = route.params?.userId;
-  const initialYear = route.params?.year ?? new Date().getFullYear();
-  const initialMonth = route.params?.month ?? new Date().getMonth() + 1;
+  const istToday = getIstDateParts();
+  const initialYear = route.params?.year ?? istToday.year;
+  const initialMonth = route.params?.month ?? istToday.month;
 
   const [selectedYear, setSelectedYear] = useState<number>(initialYear);
   const [selectedMonth, setSelectedMonth] = useState<number>(initialMonth);
 
-  const today = new Date();
   const isCurrentMonthNow =
-    today.getFullYear() === selectedYear && today.getMonth() + 1 === selectedMonth;
+    istToday.year === selectedYear && istToday.month === selectedMonth;
   const [selectedDay, setSelectedDay] = useState<number>(
-    isCurrentMonthNow ? today.getDate() : 1,
+    isCurrentMonthNow ? istToday.day : 1,
   );
 
   const [attendanceData, setAttendanceData] = useState<EmployeeAttendanceDetailResult | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(Boolean(userId));
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
+    userId ? null : 'Missing employee identifier.',
+  );
+  const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+  const isUpdatingRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const fetchAttendance = useCallback(
     async (isRefresh = false) => {
-      if (!userId) return;
+      if (!userId) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+        setError('Missing employee identifier.');
+        return;
+      }
+      const seq = ++fetchSeqRef.current;
       try {
         if (isRefresh) {
           setIsRefreshing(true);
@@ -97,13 +116,17 @@ export const AttendanceCalendarScreen: React.FC = () => {
           selectedYear,
           selectedMonth,
         );
+        if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
         setAttendanceData(data);
       } catch (err) {
+        if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
         const msg = err instanceof Error ? err.message : 'Failed to load attendance records';
         setError(msg);
       } finally {
-        setIsLoading(false);
-        setIsRefreshing(false);
+        if (isMountedRef.current && seq === fetchSeqRef.current) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+        }
       }
     },
     [userId, selectedYear, selectedMonth],
@@ -138,11 +161,16 @@ export const AttendanceCalendarScreen: React.FC = () => {
   };
 
   const handleGoToToday = () => {
-    const now = new Date();
-    setSelectedYear(now.getFullYear());
-    setSelectedMonth(now.getMonth() + 1);
-    setSelectedDay(now.getDate());
+    const nowIst = getIstDateParts();
+    setSelectedYear(nowIst.year);
+    setSelectedMonth(nowIst.month);
+    setSelectedDay(nowIst.day);
   };
+
+  const employeeShiftType =
+    attendanceData?.shiftType ?? attendanceData?.user?.shiftType ?? 'FULL_DAY';
+  const defaultShiftStatus: AttendanceStatus =
+    employeeShiftType === 'HALF_DAY' ? 'HALF_DAY' : 'PRESENT';
 
   const recordsMap = useMemo(() => {
     const map = new Map<string, AttendanceRecord>();
@@ -185,7 +213,7 @@ export const AttendanceCalendarScreen: React.FC = () => {
       ).padStart(2, '0')}`;
 
       const rec = recordsMap.get(dateStr);
-      let status: AttendanceStatus = 'PRESENT';
+      let status: AttendanceStatus = defaultShiftStatus;
       if (rec) {
         status = rec.status;
       }
@@ -213,7 +241,7 @@ export const AttendanceCalendarScreen: React.FC = () => {
     }
 
     return cells;
-  }, [selectedYear, selectedMonth, recordsMap]);
+  }, [selectedYear, selectedMonth, recordsMap, defaultShiftStatus]);
 
   const selectedDateStr = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}-${String(
     selectedDay,
@@ -227,27 +255,78 @@ export const AttendanceCalendarScreen: React.FC = () => {
   const selectedRecord = recordsMap.get(selectedDateStr);
   const currentStatus: AttendanceStatus = selectedRecord
     ? selectedRecord.status
-    : 'PRESENT';
+    : defaultShiftStatus;
 
-  const handleQuickStatusChange = async (newStatus: AttendanceStatus) => {
-    if (!userId || isUpdatingStatus) return;
-
+  const executeQuickStatusChange = async (newStatus: AttendanceStatus) => {
+    if (!userId || isUpdatingRef.current) return;
+    isUpdatingRef.current = true;
     try {
       setIsUpdatingStatus(true);
-      await attendanceService.createOrUpdateAttendance({
+      const isResetToDefault = newStatus === defaultShiftStatus;
+      const payload: {
+        userId: string;
+        date: string;
+        status: AttendanceStatus;
+        workUnits?: number;
+        notes?: string | null;
+      } = {
         userId,
         date: selectedDateStr,
         status: newStatus,
-        workUnits: newStatus === 'PRESENT' ? 2 : newStatus === 'HALF_DAY' ? 1 : 0,
         notes: selectedRecord?.notes ?? null,
-      });
+      };
+      if (!isResetToDefault) {
+        payload.workUnits = newStatus === 'PRESENT' ? 2 : newStatus === 'HALF_DAY' ? 1 : 0;
+      }
+      await attendanceService.createOrUpdateAttendance(payload);
       await fetchAttendance();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update attendance status';
-      Alert.alert('Error', msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to update attendance status';
+        Alert.alert('Error', msg);
+      }
     } finally {
-      setIsUpdatingStatus(false);
+      isUpdatingRef.current = false;
+      if (isMountedRef.current) {
+        setIsUpdatingStatus(false);
+      }
     }
+  };
+
+  const handleQuickStatusChange = async (newStatus: AttendanceStatus) => {
+    if (!userId || isUpdatingStatus || isUpdatingRef.current) return;
+
+    const standardUnitsForNewStatus =
+      newStatus === 'PRESENT' ? 2 : newStatus === 'HALF_DAY' ? 1 : 0;
+    const existingUnits = selectedRecord?.workUnits ?? null;
+    if (
+      selectedRecord &&
+      selectedRecord.status === newStatus &&
+      existingUnits !== null &&
+      existingUnits > standardUnitsForNewStatus
+    ) {
+      Alert.alert(
+        'Reset Custom Work Units?',
+        `This date has ${existingUnits} work units recorded. Setting quick ${
+          newStatus === 'PRESENT' ? 'Present' : 'Half Day'
+        } will reset it to standard ${standardUnitsForNewStatus} unit${
+          standardUnitsForNewStatus === 1 ? '' : 's'
+        }.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Reset',
+            style: 'destructive',
+            onPress: () => {
+              void executeQuickStatusChange(newStatus);
+            },
+          },
+        ],
+      );
+      return;
+    }
+
+    await executeQuickStatusChange(newStatus);
   };
 
   const handleOpenEditScreen = () => {
@@ -258,7 +337,7 @@ export const AttendanceCalendarScreen: React.FC = () => {
       userName: attendanceData.user.name,
       userRole: attendanceData.user.role,
       monthlySalary: attendanceData.user.monthlySalary,
-      shiftType: attendanceData.user.shiftType,
+      shiftType: employeeShiftType,
       initialStatus: currentStatus,
       initialWorkUnits: selectedRecord?.workUnits ?? null,
       initialNotes: selectedRecord?.notes ?? null,
@@ -426,7 +505,7 @@ export const AttendanceCalendarScreen: React.FC = () => {
 
               const isSelected = cell.day === selectedDay;
               const isTodayCell =
-                isCurrentMonthNow && cell.day === today.getDate();
+                isCurrentMonthNow && cell.day === istToday.day;
 
               let dotColor = '#10B981';
               if (cell.status === 'ABSENT') {

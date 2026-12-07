@@ -134,7 +134,7 @@ export const LoginScreen: React.FC = () => {
             <TextInput
               label="Email or Phone"
               labelIcon={<Ionicons name="mail-outline" size={14} color="#0D6147" />}
-              placeholder="admin1000@gmail.com"
+              placeholder="Enter email or phone"
               value={identifier}
               onChangeText={setIdentifier}
               autoCapitalize="none"

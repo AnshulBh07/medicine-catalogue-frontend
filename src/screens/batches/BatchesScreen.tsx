@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -30,7 +30,9 @@ import { apiClient } from '../../services/api-client';
 import { borderRadius, colors, fontSizes, fontWeights, spacing, theme } from '../../theme';
 import type { PublicBatch, PublicMedicine } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
-import { formatScheme } from '../../utils/commercial.utils';
+import { formatBatchExpiryDate, formatScheme } from '../../utils/commercial.utils';
+import { getIstDateParts, getIstDateString } from '../../utils/ist-date.utils';
+import { parseStrictDecimal } from '../../utils/validation.utils';
 
 type BatchesRouteProp = RouteProp<RootStackParamList, 'Batches'>;
 
@@ -63,6 +65,16 @@ export const BatchesScreen: React.FC = () => {
   const [privateNotes, setPrivateNotes] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isMountedRef = useRef(true);
+  const isSubmittingRef = useRef(false);
+  const isDeletingRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const fetchBatches = useCallback(async () => {
     try {
@@ -123,15 +135,20 @@ export const BatchesScreen: React.FC = () => {
   }, [batches, search]);
 
   const handleOpenAddModal = () => {
+    const istNow = getIstDateParts();
+    const mfgIso = getIstDateString();
+    const expYear = istNow.year + 2;
+    const expLastDay = new Date(Date.UTC(expYear, istNow.month, 0)).getUTCDate();
+    const expIso = `${expYear}-${String(istNow.month).padStart(2, '0')}-${String(expLastDay).padStart(2, '0')}`;
+
     setSelectedMedId(medicineId || (medicines[0]?.id || ''));
-    setBatchNumber(`BATCH-${new Date().getFullYear()}-${String(batches.length + 1).padStart(3, '0')}`);
-    setManufacturingDate(new Date().toISOString().split('T')[0] || '');
-    setExpiryDate(
-      new Date(Date.now() + 2 * 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0] || '',
-    );
+    setBatchNumber(`BATCH-${istNow.year}-${String(batches.length + 1).padStart(3, '0')}`);
+    setManufacturingDate(mfgIso);
+    setExpiryDate(expIso);
     setMrp('');
     setPurchaseRate('');
     setDiscountPercent('0');
+    setGstPercent('0');
     setScheme('');
     setPrivateNotes('');
     setModalError(null);
@@ -139,6 +156,7 @@ export const BatchesScreen: React.FC = () => {
   };
 
   const handleCreateBatch = async () => {
+    if (isSubmittingRef.current) return;
     const medId = selectedMedId || medicineId;
     if (!medId) {
       setModalError('Please select a medicine');
@@ -161,15 +179,67 @@ export const BatchesScreen: React.FC = () => {
       return;
     }
 
-    if (isAdmin && mrp.trim()) {
-      const numMrp = parseFloat(mrp);
-      if (isNaN(numMrp) || numMrp < 0) {
-        setModalError('MRP must be a valid number >= 0');
+    const hasAnyNonMrpCommercial =
+      Boolean(purchaseRate.trim()) ||
+      (Boolean(discountPercent.trim()) && discountPercent.trim() !== '0') ||
+      (Boolean(gstPercent.trim()) && gstPercent.trim() !== '0') ||
+      Boolean(scheme.trim()) ||
+      Boolean(privateNotes.trim());
+
+    let parsedCommercial:
+      | {
+          mrp: number;
+          purchaseRate: number;
+          discountPercent: number;
+          gstPercent: number;
+          scheme: { description: string } | null;
+          privateNotes: string | null;
+        }
+      | undefined;
+
+    if (isAdmin && (mrp.trim() || hasAnyNonMrpCommercial)) {
+      if (!mrp.trim()) {
+        setModalError('MRP is required when entering commercial details');
         return;
       }
+      const numMrp = parseStrictDecimal(mrp, { min: 0, maxDecimals: 2 });
+      if (!numMrp.valid) {
+        setModalError('MRP must be a valid number >= 0 (up to 2 decimal places)');
+        return;
+      }
+      const numPurchase = purchaseRate.trim()
+        ? parseStrictDecimal(purchaseRate, { min: 0, maxDecimals: 2 })
+        : { valid: true as const, value: 0 };
+      if (!numPurchase.valid) {
+        setModalError('Purchase rate must be a valid number >= 0 (up to 2 decimal places)');
+        return;
+      }
+      const numDiscount = discountPercent.trim()
+        ? parseStrictDecimal(discountPercent, { min: 0, max: 100, maxDecimals: 2 })
+        : { valid: true as const, value: 0 };
+      if (!numDiscount.valid) {
+        setModalError('Discount must be between 0 and 100 (up to 2 decimal places)');
+        return;
+      }
+      const numGst = gstPercent.trim()
+        ? parseStrictDecimal(gstPercent, { min: 0, max: 100, maxDecimals: 2 })
+        : { valid: true as const, value: 0 };
+      if (!numGst.valid) {
+        setModalError('GST must be between 0 and 100 (up to 2 decimal places)');
+        return;
+      }
+      parsedCommercial = {
+        mrp: numMrp.value,
+        purchaseRate: numPurchase.value,
+        discountPercent: numDiscount.value,
+        gstPercent: numGst.value,
+        scheme: scheme.trim() ? { description: scheme.trim() } : null,
+        privateNotes: privateNotes.trim() || null,
+      };
     }
 
     setModalError(null);
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -178,28 +248,24 @@ export const BatchesScreen: React.FC = () => {
         batchNumber: batchNumber.trim(),
         manufacturingDate: manufacturingDate.trim() || null,
         expiryDate: expiryDate.trim(),
-        ...(isAdmin && mrp.trim()
-          ? {
-              commercialDetails: {
-                mrp: parseFloat(mrp),
-                purchaseRate: purchaseRate.trim() ? parseFloat(purchaseRate) : 0,
-                discountPercent: discountPercent.trim() ? parseFloat(discountPercent) : 0,
-                gstPercent: gstPercent.trim() ? parseFloat(gstPercent) : 0,
-                scheme: scheme.trim() ? { description: scheme.trim() } : null,
-                privateNotes: privateNotes.trim() || null,
-              },
-            }
-          : {}),
+        ...(parsedCommercial ? { commercialDetails: parsedCommercial } : {}),
       };
 
       await apiClient.post('/batches', payload);
-      setIsAddModalOpen(false);
-      fetchBatches();
+      if (isMountedRef.current) {
+        setIsAddModalOpen(false);
+        fetchBatches();
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to create batch';
-      setModalError(msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to create batch';
+        setModalError(msg);
+      }
     } finally {
-      setIsSubmitting(false);
+      isSubmittingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -207,23 +273,31 @@ export const BatchesScreen: React.FC = () => {
   const [isDeletingBatch, setIsDeletingBatch] = useState(false);
 
   const handleRequestDeleteBatch = (batch: PublicBatch) => {
-    if (isDeletingBatch) return;
+    if (isDeletingBatch || isDeletingRef.current) return;
     setBatchToDelete(batch);
   };
 
   const handleConfirmDeleteBatch = async () => {
-    if (!batchToDelete || isDeletingBatch) return;
+    if (!batchToDelete || isDeletingBatch || isDeletingRef.current) return;
+    isDeletingRef.current = true;
     try {
       setIsDeletingBatch(true);
       await apiClient.delete(`/batches/${batchToDelete.id}`);
-      setBatchToDelete(null);
-      fetchBatches();
+      if (isMountedRef.current) {
+        setBatchToDelete(null);
+        fetchBatches();
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to delete batch';
-      setErrorMessage(msg);
-      setBatchToDelete(null);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to delete batch';
+        setErrorMessage(msg);
+        setBatchToDelete(null);
+      }
     } finally {
-      setIsDeletingBatch(false);
+      isDeletingRef.current = false;
+      if (isMountedRef.current) {
+        setIsDeletingBatch(false);
+      }
     }
   };
 
@@ -282,7 +356,8 @@ export const BatchesScreen: React.FC = () => {
           >
             {filteredBatches.map((b) => {
               const comm = b.commercialDetails;
-              const isExpired = new Date(b.expiryDate) < new Date();
+              const todayIst = getIstDateString();
+              const isExpired = b.expiryDate.slice(0, 10) < todayIst;
               return (
                 <Card key={b.id} style={styles.batchCard} testID={`batch-card-${b.id}`}>
                   <View style={styles.batchHeader}>
@@ -315,11 +390,11 @@ export const BatchesScreen: React.FC = () => {
 
                   <View style={styles.datesRow}>
                     <Text style={styles.dateLabel}>
-                      Exp: <Text style={styles.dateValue}>{b.expiryDate}</Text>
+                      Exp: <Text style={styles.dateValue}>{formatBatchExpiryDate(b.expiryDate)}</Text>
                     </Text>
                     {b.manufacturingDate ? (
                       <Text style={styles.dateLabel}>
-                        Mfg: <Text style={styles.dateValue}>{b.manufacturingDate}</Text>
+                        Mfg: <Text style={styles.dateValue}>{formatBatchExpiryDate(b.manufacturingDate)}</Text>
                       </Text>
                     ) : null}
                   </View>
@@ -482,6 +557,7 @@ export const BatchesScreen: React.FC = () => {
                     label="Expiry Date *"
                     value={expiryDate}
                     onChange={(val) => setExpiryDate(val || '')}
+                    dayStrategy="last"
                     placeholder="Select Month & Year"
                     helperText="e.g. Dec 2028"
                     required

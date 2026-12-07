@@ -1,5 +1,5 @@
 import { ENV } from '../config/env';
-import { storage } from '../lib/storage';
+import { INACTIVITY_EXPIRY_MS, storage } from '../lib/storage';
 import type { ApiErrorDetail, ApiErrorResponse } from '../types/api';
 import type { PublicUser } from '../types/models';
 
@@ -207,7 +207,26 @@ class ApiClient {
 
     this.refreshPromise = (async (): Promise<RefreshAttemptResult> => {
       try {
-        const storedRefreshToken = await storage.getRefreshToken();
+        const [storedRefreshToken, lastActiveTime] = await Promise.all([
+          storage.getRefreshToken(),
+          typeof storage.getLastActiveTime === 'function'
+            ? storage.getLastActiveTime()
+            : Promise.resolve(null),
+        ]);
+        if (
+          lastActiveTime !== null &&
+          Date.now() - lastActiveTime >= INACTIVITY_EXPIRY_MS
+        ) {
+          await storage.clearAuth();
+          if (this.authEpoch === startEpoch) {
+            this.currentToken = null;
+            if (this.onUnauthorizedCallback) {
+              this.onUnauthorizedCallback();
+            }
+            return { token: null, unauthorizedCleared: true };
+          }
+          return { token: null, unauthorizedCleared: false };
+        }
         if (!storedRefreshToken || this.authEpoch !== startEpoch) {
           return { token: null, unauthorizedCleared: false };
         }
@@ -357,6 +376,8 @@ class ApiClient {
       const refreshResult = await this.refreshTokensInternal();
       if (refreshResult.token) {
         token = refreshResult.token;
+      } else if (refreshResult.unauthorizedCleared) {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Session expired. Please sign in again.');
       }
     }
 
@@ -364,6 +385,7 @@ class ApiClient {
       headers.Authorization = `Bearer ${token}`;
     }
 
+    const effectiveTimeoutMs = options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     const response = await this.fetchWithTimeout(
       url,
       {
@@ -372,7 +394,7 @@ class ApiClient {
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: options?.signal,
       },
-      options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+      effectiveTimeoutMs,
     );
 
     // On successful authenticated user-driven response, touch last active time
@@ -385,10 +407,33 @@ class ApiClient {
     let responseData: unknown = null;
     const contentType = response.headers.get('content-type');
     if (contentType?.includes('application/json')) {
+      let jsonTimer: ReturnType<typeof setTimeout> | null = null;
       try {
-        responseData = await response.json();
-      } catch {
+        if (effectiveTimeoutMs > 0 && Number.isFinite(effectiveTimeoutMs)) {
+          responseData = await Promise.race([
+            response.json(),
+            new Promise<never>((_, reject) => {
+              jsonTimer = setTimeout(() => {
+                reject(
+                  new ApiError(
+                    408,
+                    'REQUEST_TIMEOUT',
+                    'Response body timed out. Please check your connection and try again.',
+                  ),
+                );
+              }, effectiveTimeoutMs);
+            }),
+          ]);
+        } else {
+          responseData = await response.json();
+        }
+      } catch (jsonErr) {
+        if (jsonErr instanceof ApiError && jsonErr.code === 'REQUEST_TIMEOUT') {
+          throw jsonErr;
+        }
         responseData = null;
+      } finally {
+        if (jsonTimer !== null) clearTimeout(jsonTimer);
       }
     }
 

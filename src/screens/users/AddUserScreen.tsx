@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -24,6 +24,7 @@ import { userAdminService } from '../../services/user-admin.service';
 import { colors, fontSizes, fontWeights, theme } from '../../theme';
 import type { UserRole } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
+import { isValidPhoneNumber, parseStrictSalaryInput } from '../../utils/validation.utils';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -41,6 +42,15 @@ export const AddUserScreen: React.FC = () => {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   if (!isAdmin) {
     return (
@@ -83,7 +93,11 @@ export const AddUserScreen: React.FC = () => {
       }
     }
 
-    if (!password) {
+    if (trimmedPhone && !isValidPhoneNumber(trimmedPhone)) {
+      errors.phone = 'Phone number must be between 7 and 20 characters';
+    }
+
+    if (!password || !password.trim()) {
       errors.password = 'Initial password is required';
     } else if (password.length < 8) {
       errors.password = 'Password must be at least 8 characters';
@@ -91,15 +105,25 @@ export const AddUserScreen: React.FC = () => {
       errors.password = 'Password cannot exceed 128 characters';
     }
 
+    const parsedSalary = parseStrictSalaryInput(monthlySalary);
+    if (!parsedSalary.valid) {
+      errors.monthlySalary = parsedSalary.reason || 'Please enter a valid monthly salary';
+    }
+
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
   const handleCreateUser = async () => {
+    if (isSubmittingRef.current) return;
     if (!validateForm()) {
       return;
     }
 
+    const parsedSalary = parseStrictSalaryInput(monthlySalary);
+    if (!parsedSalary.valid) return;
+
+    isSubmittingRef.current = true;
     try {
       setIsSubmitting(true);
       setGeneralError(null);
@@ -110,14 +134,20 @@ export const AddUserScreen: React.FC = () => {
         phone: phone.trim() ? phone.trim() : null,
         password,
         role,
-        monthlySalary: monthlySalary.trim() ? Number(monthlySalary.replace(/[^0-9.]/g, '')) : null,
+        monthlySalary: parsedSalary.value,
       });
 
-      navigation.goBack();
+      if (isMountedRef.current) {
+        navigation.goBack();
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to create user';
-      setGeneralError(msg);
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to create user';
+        setGeneralError(msg);
+        setIsSubmitting(false);
+      }
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 

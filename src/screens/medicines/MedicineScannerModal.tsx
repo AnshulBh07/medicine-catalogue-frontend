@@ -15,11 +15,18 @@ import {
 } from 'react-native';
 import { Icon, LoadingIndicator } from '../../components';
 import { borderRadius, colors, fontSizes, fontWeights, spacing } from '../../theme';
+import type {
+  AssistedOcrExecutionResult,
+  OcrRecognitionResult,
+} from '../../types/ocr';
 
 export interface ScannedPhoto {
   uri: string;
   base64?: string | null;
   label: string;
+  mimeType?: string | null;
+  fileName?: string | null;
+  isTemporary?: boolean;
 }
 
 export interface MedicineScannerModalProps {
@@ -31,6 +38,13 @@ export interface MedicineScannerModalProps {
   onRemovePhoto: (index: number) => void;
   onProcessPhotos: () => void;
   onCancelScan?: () => void;
+  onRetryScan?: () => void;
+  recognitionResult?: OcrRecognitionResult | null;
+  extractionResult?: AssistedOcrExecutionResult | null;
+  aiExtractionEnabled?: boolean;
+  aiConsentGranted?: boolean;
+  onToggleAiConsent?: (granted: boolean) => void;
+  isRunningAiExtraction?: boolean;
   errorMessage?: string | null;
   testID?: string;
 }
@@ -46,6 +60,13 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
   onRemovePhoto,
   onProcessPhotos,
   onCancelScan,
+  onRetryScan,
+  recognitionResult = null,
+  extractionResult = null,
+  aiExtractionEnabled = false,
+  aiConsentGranted = false,
+  onToggleAiConsent,
+  isRunningAiExtraction = false,
   errorMessage,
   testID = 'medicine-scanner-modal',
 }) => {
@@ -222,113 +243,249 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
             </View>
           ) : null}
 
-          {/* Photos Preview Horizontal Gallery */}
-          <View style={styles.scannerPhotosContainer}>
-            {scannedPhotos.length === 0 ? (
-              <View style={styles.scannerEmptyPhotos}>
-                <Icon name="camera" size={36} color="#9CA3AF" />
-                <Text style={styles.scannerEmptyText}>No packaging photos captured yet</Text>
-                <Text style={styles.scannerEmptySubtext}>
-                  Start by taking a clear photo of the front of the box or strip.
+          {recognitionResult && (isRunningAiExtraction || !isScanningOcr) ? (
+            <View style={styles.scannerResultContainer} testID="scanner-ocr-result">
+              <View style={styles.scannerResultMetaRow}>
+                <View style={styles.scannerOfflineBadge} testID="scanner-extraction-badge">
+                  <Icon name="checkmark-circle" size={14} color="#059669" />
+                  <Text style={styles.scannerOfflineBadgeText}>
+                    {extractionResult?.source === 'AI_ASSISTED'
+                      ? 'AI-Assisted Extraction'
+                      : extractionResult?.fallbackUsed
+                        ? 'Local OCR Fallback'
+                        : 'Recognized On-Device (Offline)'}
+                  </Text>
+                </View>
+                <Text style={styles.scannerResultStats} testID="scanner-ocr-stats">
+                  {recognitionResult.photosProcessed}{' '}
+                  {recognitionResult.photosProcessed === 1 ? 'photo' : 'photos'} •{' '}
+                  {recognitionResult.totalBlocks}{' '}
+                  {recognitionResult.totalBlocks === 1 ? 'block' : 'blocks'} •{' '}
+                  {recognitionResult.totalLines}{' '}
+                  {recognitionResult.totalLines === 1 ? 'line' : 'lines'}
                 </Text>
               </View>
-            ) : (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.scannerThumbnailsScroll}
-              >
-                {scannedPhotos.map((photo, idx) => (
-                  <View
-                    key={`${photo.uri}-${idx}`}
-                    style={styles.scannerThumbnailItem}
-                    testID={`scanned-photo-card-${idx}`}
-                  >
-                    <Image source={{ uri: photo.uri }} style={styles.scannerThumbnailImage} />
-                    <View style={styles.scannerThumbnailLabelRow}>
-                      <Text style={styles.scannerThumbnailLabel} numberOfLines={1}>
-                        {photo.label}
-                      </Text>
-                      <TouchableOpacity
-                        onPress={() => onRemovePhoto(idx)}
-                        disabled={isScanningOcr}
-                        style={[
-                          styles.scannerRemovePhotoBtn,
-                          isScanningOcr && styles.scannerRemovePhotoBtnDisabled,
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove photo ${idx + 1}`}
-                        testID={`remove-photo-${idx}`}
-                      >
-                        <Icon name="delete" size={14} color={isScanningOcr ? '#9CA3AF' : '#EF4444'} />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                ))}
-              </ScrollView>
-            )}
-          </View>
 
-          {/* Capture Action Buttons */}
-          <View style={styles.scannerCaptureRow}>
-            <TouchableOpacity
-              style={styles.scannerCaptureBtn}
-              onPress={() => onCapturePhoto('camera')}
-              disabled={isScanningOcr}
-              testID="btn-capture-camera"
-            >
-              <Icon name="camera" size={18} color="#FFFFFF" />
-              <Text style={styles.scannerCaptureBtnText}>
-                {scannedPhotos.length === 0 ? 'Take Photo (Camera)' : '+ Add Another Photo'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.scannerGalleryBtn}
-              onPress={() => onCapturePhoto('library')}
-              disabled={isScanningOcr}
-              testID="btn-capture-gallery"
-            >
-              <Icon name="image" size={18} color="#374151" />
-              <Text style={styles.scannerGalleryBtnText}>Choose from Gallery</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Process Button */}
-          <View style={styles.scannerFooterActions}>
-            <TouchableOpacity
-              style={[
-                styles.scannerProcessBtn,
-                (scannedPhotos.length === 0 || isScanningOcr) && styles.scannerProcessBtnDisabled,
-              ]}
-              onPress={onProcessPhotos}
-              disabled={scannedPhotos.length === 0 || isScanningOcr}
-              testID="btn-process-photos"
-            >
-              {isScanningOcr ? (
-                <View style={styles.scannerLoadingRow}>
-                  <LoadingIndicator size="small" color="#FFFFFF" />
-                  <Text style={styles.scannerProcessBtnText}>Extracting text & details...</Text>
+              {isRunningAiExtraction ? (
+                <View style={styles.scannerInfoBanner} testID="scanner-ai-pending-notice">
+                  <LoadingIndicator size="small" color={colors.primary} />
+                  <Text style={styles.scannerInfoBannerText}>
+                    Running AI extraction — local OCR result preserved below...
+                  </Text>
                 </View>
-              ) : (
-                <Text style={styles.scannerProcessBtnText}>
-                  Extract & Fill Form ({scannedPhotos.length}{' '}
-                  {scannedPhotos.length === 1 ? 'Photo' : 'Photos'})
-                </Text>
-              )}
-            </TouchableOpacity>
-            {isScanningOcr && onCancelScan ? (
-              <TouchableOpacity
-                style={styles.scannerCancelBtn}
-                onPress={onCancelScan}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel scan"
-                testID="btn-cancel-scanner-ocr"
+              ) : null}
+
+              {extractionResult?.fallbackUsed && extractionResult.fallbackMessage ? (
+                <View style={styles.scannerInfoBanner} testID="scanner-fallback-notice">
+                  <Icon name="info" size={14} color="#1D4ED8" />
+                  <Text style={styles.scannerInfoBannerText}>
+                    {extractionResult.fallbackMessage}
+                  </Text>
+                </View>
+              ) : null}
+
+              <ScrollView
+                style={styles.scannerResultScroll}
+                contentContainerStyle={styles.scannerResultScrollContent}
+                testID="scanner-ocr-text-scroll"
               >
-                <Text style={styles.scannerCancelBtnText}>Cancel Scan</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
+                {recognitionResult.images.length > 1 ? (
+                  recognitionResult.images.map((img, idx) => (
+                    <View
+                      key={`${img.imageUri}-${idx}`}
+                      style={styles.scannerResultImageSection}
+                      testID={`scanner-ocr-image-result-${idx}`}
+                    >
+                      <Text style={styles.scannerResultImageLabel}>
+                        {img.label || `Photo ${idx + 1}`}
+                      </Text>
+                      <Text
+                        selectable
+                        style={styles.scannerRecognizedText}
+                        testID={idx === 0 ? 'scanner-recognized-text' : `scanner-recognized-text-${idx}`}
+                      >
+                        {img.text || 'No printed text detected in this photo.'}
+                      </Text>
+                    </View>
+                  ))
+                ) : (
+                  <Text
+                    selectable
+                    style={styles.scannerRecognizedText}
+                    testID="scanner-recognized-text"
+                  >
+                    {recognitionResult.text}
+                  </Text>
+                )}
+              </ScrollView>
+
+              <View style={styles.scannerResultActionsRow}>
+                {onRetryScan ? (
+                  <TouchableOpacity
+                    style={styles.scannerRetryBtn}
+                    onPress={onRetryScan}
+                    accessibilityRole="button"
+                    accessibilityLabel="Scan again"
+                    testID="btn-retry-scan"
+                  >
+                    <Icon name="camera" size={16} color="#059669" />
+                    <Text style={styles.scannerRetryBtnText}>Scan Again</Text>
+                  </TouchableOpacity>
+                ) : null}
+
+                <TouchableOpacity
+                  style={styles.scannerDoneBtn}
+                  onPress={handleDismiss}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close scanner"
+                  testID="btn-close-result"
+                >
+                  <Text style={styles.scannerDoneBtnText}>Close</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <>
+              {/* Photos Preview Horizontal Gallery */}
+              <View style={styles.scannerPhotosContainer}>
+                {scannedPhotos.length === 0 ? (
+                  <View style={styles.scannerEmptyPhotos}>
+                    <Icon name="camera" size={36} color="#9CA3AF" />
+                    <Text style={styles.scannerEmptyText}>No packaging photos captured yet</Text>
+                    <Text style={styles.scannerEmptySubtext}>
+                      Start by taking a clear photo of the front of the box or strip.
+                    </Text>
+                  </View>
+                ) : (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.scannerThumbnailsScroll}
+                  >
+                    {scannedPhotos.map((photo, idx) => (
+                      <View
+                        key={`${photo.uri}-${idx}`}
+                        style={styles.scannerThumbnailItem}
+                        testID={`scanned-photo-card-${idx}`}
+                      >
+                        <Image source={{ uri: photo.uri }} style={styles.scannerThumbnailImage} />
+                        <View style={styles.scannerThumbnailLabelRow}>
+                          <Text style={styles.scannerThumbnailLabel} numberOfLines={1}>
+                            {photo.label}
+                          </Text>
+                          <TouchableOpacity
+                            onPress={() => onRemovePhoto(idx)}
+                            disabled={isScanningOcr}
+                            style={[
+                              styles.scannerRemovePhotoBtn,
+                              isScanningOcr && styles.scannerRemovePhotoBtnDisabled,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove photo ${idx + 1}`}
+                            testID={`remove-photo-${idx}`}
+                          >
+                            <Icon name="delete" size={14} color={isScanningOcr ? '#9CA3AF' : '#EF4444'} />
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ))}
+                  </ScrollView>
+                )}
+              </View>
+
+              {/* Capture Action Buttons */}
+              <View style={styles.scannerCaptureRow}>
+                <TouchableOpacity
+                  style={styles.scannerCaptureBtn}
+                  onPress={() => onCapturePhoto('camera')}
+                  disabled={isScanningOcr}
+                  testID="btn-capture-camera"
+                >
+                  <Icon name="camera" size={18} color="#FFFFFF" />
+                  <Text style={styles.scannerCaptureBtnText}>
+                    {scannedPhotos.length === 0 ? 'Take Photo (Camera)' : '+ Add Another Photo'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.scannerGalleryBtn}
+                  onPress={() => onCapturePhoto('library')}
+                  disabled={isScanningOcr}
+                  testID="btn-capture-gallery"
+                >
+                  <Icon name="image" size={18} color="#374151" />
+                  <Text style={styles.scannerGalleryBtnText}>Choose from Gallery</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Opt-In AI Extraction Consent (shown only when feature flag is enabled) */}
+              {aiExtractionEnabled && onToggleAiConsent ? (
+                <TouchableOpacity
+                  style={styles.scannerConsentRow}
+                  onPress={() => onToggleAiConsent(!aiConsentGranted)}
+                  disabled={isScanningOcr}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: aiConsentGranted, disabled: isScanningOcr }}
+                  testID="toggle-ai-ocr-consent"
+                >
+                  <View
+                    style={[
+                      styles.scannerConsentBox,
+                      aiConsentGranted && styles.scannerConsentBoxChecked,
+                    ]}
+                  >
+                    {aiConsentGranted ? (
+                      <Icon name="check" size={12} color="#FFFFFF" />
+                    ) : null}
+                  </View>
+                  <View style={styles.scannerConsentTextCol}>
+                    <Text style={styles.scannerConsentTitle}>
+                      Use AI-assisted extraction (opt-in)
+                    </Text>
+                    <Text style={styles.scannerConsentSubtext}>
+                      Consent to send medicine packaging photos only to Gemini AI. Do not capture prescriptions or patient documents.
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ) : null}
+
+              {/* Process Button */}
+              <View style={styles.scannerFooterActions}>
+                <TouchableOpacity
+                  style={[
+                    styles.scannerProcessBtn,
+                    (scannedPhotos.length === 0 || isScanningOcr) && styles.scannerProcessBtnDisabled,
+                  ]}
+                  onPress={onProcessPhotos}
+                  disabled={scannedPhotos.length === 0 || isScanningOcr}
+                  testID="btn-process-photos"
+                >
+                  {isScanningOcr ? (
+                    <View style={styles.scannerLoadingRow}>
+                      <LoadingIndicator size="small" color="#FFFFFF" />
+                      <Text style={styles.scannerProcessBtnText}>Extracting text & details...</Text>
+                    </View>
+                  ) : (
+                    <Text style={styles.scannerProcessBtnText}>
+                      Recognize Text ({scannedPhotos.length}{' '}
+                      {scannedPhotos.length === 1 ? 'Photo' : 'Photos'})
+                    </Text>
+                  )}
+                </TouchableOpacity>
+                {isScanningOcr && onCancelScan ? (
+                  <TouchableOpacity
+                    style={styles.scannerCancelBtn}
+                    onPress={onCancelScan}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel scan"
+                    testID="btn-cancel-scanner-ocr"
+                  >
+                    <Text style={styles.scannerCancelBtnText}>Cancel Scan</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            </>
+          )}
         </Animated.View>
       </View>
     </Modal>
@@ -534,5 +691,151 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
+  },
+  scannerResultContainer: {
+    gap: spacing.sm,
+  },
+  scannerResultMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  scannerOfflineBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+  },
+  scannerOfflineBadgeText: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.semibold,
+    color: '#047857',
+  },
+  scannerResultStats: {
+    fontSize: fontSizes.xs,
+    color: '#6B7280',
+  },
+  scannerResultScroll: {
+    maxHeight: 260,
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: borderRadius.md,
+  },
+  scannerResultScrollContent: {
+    padding: spacing.md,
+    gap: spacing.md,
+  },
+  scannerResultImageSection: {
+    gap: 4,
+  },
+  scannerResultImageLabel: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.bold,
+    color: '#374151',
+    textTransform: 'uppercase',
+  },
+  scannerRecognizedText: {
+    fontSize: fontSizes.sm,
+    lineHeight: 20,
+    color: '#111827',
+  },
+  scannerResultActionsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  scannerRetryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingVertical: 12,
+    borderRadius: borderRadius.md,
+  },
+  scannerRetryBtnText: {
+    color: '#047857',
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.semibold,
+  },
+  scannerDoneBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
+    paddingVertical: 12,
+    borderRadius: borderRadius.md,
+  },
+  scannerDoneBtnText: {
+    color: '#FFFFFF',
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.bold,
+  },
+  scannerConsentRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: borderRadius.md,
+    padding: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  scannerConsentBox: {
+    width: 18,
+    height: 18,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: '#9CA3AF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+    backgroundColor: '#FFFFFF',
+  },
+  scannerConsentBoxChecked: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  scannerConsentTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  scannerConsentTitle: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.semibold,
+    color: '#111827',
+  },
+  scannerConsentSubtext: {
+    fontSize: 11,
+    color: '#6B7280',
+    lineHeight: 15,
+  },
+  scannerInfoBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs + 2,
+  },
+  scannerInfoBannerText: {
+    flex: 1,
+    fontSize: fontSizes.xs,
+    color: '#1E40AF',
   },
 });

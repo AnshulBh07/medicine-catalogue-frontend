@@ -3,8 +3,16 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import * as ImagePicker from 'expo-image-picker';
 import { AddMedicineScreen } from '../src/screens/medicines/AddMedicineScreen';
 import { apiClient } from '../src/services/api-client';
-import { ocrService, type ScanMedicineResult } from '../src/services/ocrService';
+import {
+  ocrService,
+  OcrServiceError,
+  type OcrRecognitionResult,
+} from '../src/services/ocrService';
 import { storage } from '../src/lib/storage';
+import {
+  clearAllOcrReviewSessions,
+  getOcrReviewSession,
+} from '../src/services/ocrReviewSessionStore';
 
 const mockGoBack = jest.fn();
 const mockNavigate = jest.fn();
@@ -56,11 +64,17 @@ jest.mock('../src/services/image-upload.service', () => ({
   cleanupMedicinePackagingImage: jest.fn().mockResolvedValue(undefined),
 }));
 
-jest.mock('../src/services/ocrService', () => ({
-  ocrService: {
-    scanMedicinePhotos: jest.fn(),
-  },
-}));
+jest.mock('../src/services/ocrService', () => {
+  const actual = jest.requireActual('../src/services/ocrService');
+  return {
+    ...actual,
+    ocrService: {
+      ...actual.ocrService,
+      recognizeTextFromImages: jest.fn(),
+      cleanupTemporaryOcrFiles: jest.fn(),
+    },
+  };
+});
 
 jest.mock('expo-image-picker', () => ({
   requestCameraPermissionsAsync: jest.fn().mockResolvedValue({ granted: true }),
@@ -69,10 +83,20 @@ jest.mock('expo-image-picker', () => ({
   launchImageLibraryAsync: jest.fn(),
 }));
 
-describe('Feature 3: Medicine Photo Scanner with Automatic Form Filling', () => {
+describe('Phase 1: On-Device Medicine Photo Scanner Integration', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
+    clearAllOcrReviewSessions();
     await storage.clearMedicineDraft();
+
+    (ImagePicker.requestCameraPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: true,
+      canAskAgain: true,
+    });
+    (ImagePicker.requestMediaLibraryPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: true,
+      canAskAgain: true,
+    });
 
     (apiClient.get as jest.Mock).mockImplementation((path: string) => {
       if (path === '/manufacturers') {
@@ -131,15 +155,27 @@ describe('Feature 3: Medicine Photo Scanner with Automatic Form Filling', () => 
     });
   });
 
-  it('3. supports capturing multiple photos and displays thumbnails with removal option', async () => {
+  it('3. supports capturing multiple photos and displays thumbnails with removal and temp cleanup', async () => {
     (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValueOnce({
       canceled: false,
-      assets: [{ uri: 'file://front-photo.jpg', base64: 'abc' }],
+      assets: [
+        {
+          uri: 'file:///app/cache/ImagePicker/front-photo.jpg',
+          mimeType: 'image/jpeg',
+          fileName: 'front-photo.jpg',
+        },
+      ],
     });
 
     (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValueOnce({
       canceled: false,
-      assets: [{ uri: 'file://back-photo.jpg', base64: 'def' }],
+      assets: [
+        {
+          uri: 'file:///storage/emulated/0/DCIM/back-photo.jpg',
+          mimeType: 'image/jpeg',
+          fileName: 'back-photo.jpg',
+        },
+      ],
     });
 
     const { getByTestId, getByText, queryByTestId } = await render(<AddMedicineScreen />);
@@ -148,10 +184,14 @@ describe('Feature 3: Medicine Photo Scanner with Automatic Form Filling', () => 
       fireEvent.press(getByTestId('btn-scan-medicine'));
     });
 
-    // Capture first photo (Camera)
+    // Capture first photo (Camera) — no base64 requested to save memory
     await act(async () => {
       fireEvent.press(getByTestId('btn-capture-camera'));
     });
+
+    expect(ImagePicker.launchCameraAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ base64: false }),
+    );
 
     await waitFor(() => {
       expect(getByTestId('scanned-photo-card-0')).toBeTruthy();
@@ -168,8 +208,7 @@ describe('Feature 3: Medicine Photo Scanner with Automatic Form Filling', () => 
       expect(getByText('Back / Composition')).toBeTruthy();
     });
 
-    // Verify remove button on photo 1
-    expect(getByTestId('remove-photo-1')).toBeTruthy();
+    // Remove photo 1
     await act(async () => {
       fireEvent.press(getByTestId('remove-photo-1'));
     });
@@ -179,210 +218,217 @@ describe('Feature 3: Medicine Photo Scanner with Automatic Form Filling', () => 
     });
   });
 
-  it('4. extracts packaging info and populates the form fields without auto-saving', async () => {
-    const mockOcrResult: ScanMedicineResult = {
-      extracted: {
-        name: 'Dolo 650',
-        manufacturer: 'Micro Labs Limited',
-        mrp: '34.15',
-        batchNumber: 'G24019',
-        manufacturingDate: '2024-03-01',
-        expiryDate: '2027-02-28',
-        form: 'TABLET',
-        packQuantity: '15',
-        packUnit: 'TABLET',
-        salts: [{ name: 'Paracetamol', amount: '650', unit: 'MG' }],
-      },
-      conflicts: [],
-      photosProcessed: 1,
-      fieldsExtractedCount: 8,
-    };
-
-    (ocrService.scanMedicinePhotos as jest.Mock).mockResolvedValue(mockOcrResult);
-
-    (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValueOnce({
-      canceled: false,
-      assets: [{ uri: 'file://dolo-front.jpg', base64: 'base64-dolo' }],
-    });
-
-    const { getByTestId, getByText, getByDisplayValue } = await render(<AddMedicineScreen />);
-
-    // Open scanner and capture photo
-    await act(async () => {
-      fireEvent.press(getByTestId('btn-scan-medicine'));
-    });
-
-    await act(async () => {
-      fireEvent.press(getByTestId('btn-capture-camera'));
-    });
-
-    await waitFor(() => {
-      expect(getByTestId('btn-process-photos')).toBeTruthy();
-    });
-
-    // Process photo
-    await act(async () => {
-      fireEvent.press(getByTestId('btn-process-photos'));
-    });
-
-    await waitFor(() => {
-      // Modal should be closed and form populated
-      expect(getByDisplayValue('Dolo 650')).toBeTruthy();
-      expect(getByDisplayValue('34.15')).toBeTruthy();
-      expect(getByDisplayValue('G24019')).toBeTruthy();
-      expect(getByText('Mar 2024')).toBeTruthy();
-      expect(getByText('Feb 2027')).toBeTruthy();
-      expect(getByDisplayValue('15')).toBeTruthy();
-      expect(getByDisplayValue('650')).toBeTruthy();
-      expect(getByTestId('scan-feedback-banner')).toBeTruthy();
-      expect(getByText(/Form successfully populated from 1 packaging photo/)).toBeTruthy();
-    });
-
-    // Verify form was NOT auto-saved to backend API
-    expect(apiClient.post).not.toHaveBeenCalledWith(
-      '/medicines',
-      expect.anything(),
-    );
-  });
-
-  it('5. flags conflicting extracted values across multiple photographs for review', async () => {
-    const mockConflictResult: ScanMedicineResult = {
-      extracted: {
-        name: 'Pan 40',
-        manufacturer: 'Alkem Laboratories Ltd',
-        mrp: '155.00',
-        batchNumber: 'ALK001',
-        expiryDate: '2026-11-30',
-        form: 'TABLET',
-      },
-      conflicts: [
+  it('4. recognizes printed text on-device, opens the dedicated OCR Review screen without bypassing into the form, and makes zero backend or R2 calls', async () => {
+    const mockRecognition: OcrRecognitionResult = {
+      text: 'DOLO-650\nParacetamol Tablets IP 650 mg\nMRP Rs. 34.15',
+      blocks: [
         {
-          field: 'mrp',
-          values: ['155.00', '165.00'],
-          message: 'Conflicting MRP detected across photos: ₹155.00 vs ₹165.00',
+          text: 'DOLO-650\nParacetamol Tablets IP 650 mg',
+          frame: { left: 10, top: 12, width: 300, height: 80 },
+          lines: [
+            { text: 'DOLO-650', elements: [], recognizedLanguages: ['en'] },
+            { text: 'Paracetamol Tablets IP 650 mg', elements: [], recognizedLanguages: ['en'] },
+          ],
+          recognizedLanguages: ['en'],
+        },
+        {
+          text: 'MRP Rs. 34.15',
+          frame: { left: 10, top: 110, width: 160, height: 32 },
+          lines: [{ text: 'MRP Rs. 34.15', elements: [], recognizedLanguages: ['en'] }],
+          recognizedLanguages: ['en'],
         },
       ],
-      photosProcessed: 2,
-      fieldsExtractedCount: 6,
-    };
-
-    (ocrService.scanMedicinePhotos as jest.Mock).mockResolvedValue(mockConflictResult);
-
-    (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValueOnce({
-      canceled: false,
-      assets: [{ uri: 'file://pan40-photo1.jpg' }],
-    });
-
-    const { getByTestId, getByText, getByDisplayValue } = await render(<AddMedicineScreen />);
-
-    await act(async () => {
-      fireEvent.press(getByTestId('btn-scan-medicine'));
-    });
-
-    await act(async () => {
-      fireEvent.press(getByTestId('btn-capture-camera'));
-    });
-
-    await act(async () => {
-      fireEvent.press(getByTestId('btn-process-photos'));
-    });
-
-    await waitFor(() => {
-      expect(getByDisplayValue('Pan 40')).toBeTruthy();
-      expect(getByTestId('scan-feedback-banner')).toBeTruthy();
-      expect(getByText(/Conflicting MRP detected across photos/)).toBeTruthy();
-    });
-  });
-
-  it('6. user can edit populated fields and successfully submit the form', async () => {
-    const mockOcrResult: ScanMedicineResult = {
-      extracted: {
-        name: 'Dolo 650',
-        manufacturer: 'Micro Labs Limited',
-        mrp: '34.15',
-        batchNumber: 'G24019',
-        manufacturingDate: '2024-03-01',
-        expiryDate: '2027-02-28',
-        form: 'TABLET',
-        packQuantity: '15',
-        packUnit: 'TABLET',
-        salts: [{ name: 'Paracetamol', amount: '650', unit: 'MG' }],
-      },
-      conflicts: [],
+      images: [
+        {
+          imageUri: 'file:///app/cache/ImagePicker/dolo-front.jpg',
+          label: 'Front Packaging',
+          text: 'DOLO-650\nParacetamol Tablets IP 650 mg\nMRP Rs. 34.15',
+          blocks: [],
+          lineCount: 3,
+          durationMs: 140,
+        },
+      ],
       photosProcessed: 1,
-      fieldsExtractedCount: 8,
+      totalBlocks: 2,
+      totalLines: 3,
+      durationMs: 140,
+      engine: 'mlkit-on-device',
+      script: 'Latin',
     };
 
-    (ocrService.scanMedicinePhotos as jest.Mock).mockResolvedValue(mockOcrResult);
+    (ocrService.recognizeTextFromImages as jest.Mock).mockResolvedValueOnce(mockRecognition);
 
     (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValueOnce({
       canceled: false,
-      assets: [{ uri: 'file://photo.jpg' }],
+      assets: [
+        {
+          uri: 'file:///app/cache/ImagePicker/dolo-front.jpg',
+          mimeType: 'image/jpeg',
+          fileName: 'dolo-front.jpg',
+        },
+      ],
     });
 
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      blob: () => Promise.resolve(new Blob()),
-    });
+    const { getByTestId } = await render(<AddMedicineScreen />);
 
-    (apiClient.post as jest.Mock).mockImplementation((path: string) => {
-      if (path === '/uploads/medicine-image') {
-        return Promise.resolve({
-          uploadUrl: 'https://upload.example.com',
-          publicUrl: 'https://cdn.example.com/packaging.jpg',
-          objectKey: 'packaging-key-1',
-        });
-      }
-      if (path === '/medicines') {
-        return Promise.resolve({
-          medicine: {
-            id: 'med-new-1',
-            name: 'Dolo 650 Tablet',
-            mrp: 35.0,
-          },
-        });
-      }
-      return Promise.resolve({});
-    });
-
-    const { getByTestId, getByDisplayValue } = await render(<AddMedicineScreen />);
-
-    // Scan
     await act(async () => {
       fireEvent.press(getByTestId('btn-scan-medicine'));
     });
+
     await act(async () => {
       fireEvent.press(getByTestId('btn-capture-camera'));
     });
+
     await act(async () => {
       fireEvent.press(getByTestId('btn-process-photos'));
     });
 
+    // Mandatory Phase E transition: navigates directly to OcrReview with session preserved
     await waitFor(() => {
-      expect(getByDisplayValue('Dolo 650')).toBeTruthy();
-    });
-
-    // User edits the name and price
-    await act(async () => {
-      fireEvent.changeText(getByTestId('input-medicine-name'), 'Dolo 650 Tablet');
-      fireEvent.changeText(getByTestId('input-mrp'), '35.00');
-    });
-
-    // User saves the form manually
-    await act(async () => {
-      fireEvent.press(getByTestId('submit-add-medicine-button'));
-    });
-
-    await waitFor(() => {
-      expect(apiClient.post).toHaveBeenCalledWith(
-        '/medicines',
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'OcrReview',
         expect.objectContaining({
-          name: 'Dolo 650 Tablet',
-          commercialDetails: expect.objectContaining({ mrp: 35 }),
+          sessionId: expect.any(String),
         }),
       );
     });
+
+    const sessionId = mockNavigate.mock.calls.find((c) => c[0] === 'OcrReview')?.[1]?.sessionId as string;
+    const session = getOcrReviewSession(sessionId);
+    expect(session).not.toBeNull();
+    expect(session?.execution.recognition.text).toBe(
+      'DOLO-650\nParacetamol Tablets IP 650 mg\nMRP Rs. 34.15',
+    );
+    expect(session?.execution.photos).toHaveLength(1);
+
+    // MedicineForm must NOT be populated directly before pharmacist confirmation
+    expect(getByTestId('input-medicine-name').props.value).toBe('');
+    expect(getByTestId('input-mrp').props.value).toBe('');
+
+    // Zero backend OCR calls, zero medicine auto-saves, zero image uploads
+    expect(apiClient.post).not.toHaveBeenCalled();
+  });
+
+  it('5. surfaces clear user-facing errors for permission denial, no text detected, and native failure without mutating medicine state', async () => {
+    (ImagePicker.requestCameraPermissionsAsync as jest.Mock).mockResolvedValueOnce({
+      granted: false,
+      canAskAgain: true,
+    });
+
+    const { getByTestId, getByText } = await render(<AddMedicineScreen />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-scan-medicine'));
+    });
+
+    // Camera permission denied
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-capture-camera'));
+    });
+
+    await waitFor(() => {
+      expect(getByTestId('scanner-modal-error')).toBeTruthy();
+      expect(getByText(/Camera permission is required/i)).toBeTruthy();
+    });
+
+    // Gallery permission denied
+    (ImagePicker.requestMediaLibraryPermissionsAsync as jest.Mock).mockResolvedValueOnce({
+      granted: false,
+      canAskAgain: true,
+    });
+
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-capture-gallery'));
+    });
+
+    await waitFor(() => {
+      expect(getByText(/Gallery permission is required/i)).toBeTruthy();
+    });
+
+    // Valid gallery photo followed by NO_TEXT_DETECTED error
+    (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValueOnce({
+      canceled: false,
+      assets: [{ uri: 'file:///storage/blank.jpg', mimeType: 'image/jpeg' }],
+    });
+
+    (ocrService.recognizeTextFromImages as jest.Mock).mockRejectedValueOnce(
+      new OcrServiceError(
+        'NO_TEXT_DETECTED',
+        'No printed text was detected on the packaging. Ensure good lighting, avoid glare, and try again.',
+      ),
+    );
+
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-capture-gallery'));
+    });
+
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-process-photos'));
+    });
+
+    await waitFor(() => {
+      expect(getByTestId('scanner-modal-error')).toBeTruthy();
+      expect(getByText(/No printed text was detected/i)).toBeTruthy();
+    });
+
+    // Failed scan must never create or modify a medicine record
+    expect(apiClient.post).not.toHaveBeenCalled();
+  });
+
+  it('6. prevents duplicate submissions and supports in-flight scan cancellation', async () => {
+    let resolveScan!: (value: OcrRecognitionResult) => void;
+    (ocrService.recognizeTextFromImages as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<OcrRecognitionResult>((resolve) => {
+          resolveScan = resolve;
+        }),
+    );
+
+    (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValueOnce({
+      canceled: false,
+      assets: [{ uri: 'file:///app/cache/ImagePicker/strip.jpg', mimeType: 'image/jpeg' }],
+    });
+
+    const { getByTestId } = await render(<AddMedicineScreen />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-scan-medicine'));
+    });
+
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-capture-camera'));
+    });
+
+    // Trigger process twice rapidly
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-process-photos'));
+      fireEvent.press(getByTestId('btn-process-photos'));
+    });
+
+    expect(ocrService.recognizeTextFromImages).toHaveBeenCalledTimes(1);
+
+    // Cancel while scan is still running
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-cancel-scanner-ocr'));
+    });
+
+    // Resolving late after cancel must not crash or update state
+    await act(async () => {
+      resolveScan({
+        text: 'LATE RESULT',
+        blocks: [],
+        images: [],
+        photosProcessed: 1,
+        totalBlocks: 0,
+        totalLines: 0,
+        durationMs: 50,
+        engine: 'mlkit-on-device',
+        script: 'Latin',
+      });
+    });
+
+    expect(ocrService.cleanupTemporaryOcrFiles).toHaveBeenCalled();
+    expect(apiClient.post).not.toHaveBeenCalled();
   });
 
   it('7. manual entry workflow remains functional without using photo scanner', async () => {

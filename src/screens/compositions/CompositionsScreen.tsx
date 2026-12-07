@@ -53,6 +53,7 @@ export const CompositionsScreen: React.FC = () => {
 
   const searchTimer = useRef<NodeJS.Timeout | null>(null);
   const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -63,6 +64,7 @@ export const CompositionsScreen: React.FC = () => {
   }, []);
 
   const fetchCompositions = useCallback(async (searchQuery: string, filter: ActiveFilter) => {
+    const seq = ++fetchSeqRef.current;
     try {
       setIsLoading(true);
       setErrorMessage(null);
@@ -78,7 +80,7 @@ export const CompositionsScreen: React.FC = () => {
       const url = `/compositions?${params.toString()}`;
       const response = await apiClient.get<{ compositions: PublicComposition[] }>(url);
 
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
         if (response && Array.isArray(response.compositions)) {
           let filtered = response.compositions;
           if (filter === 'inactive') {
@@ -90,12 +92,12 @@ export const CompositionsScreen: React.FC = () => {
         }
       }
     } catch (err: unknown) {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
         const msg = err instanceof Error ? err.message : 'Failed to fetch compositions';
         setErrorMessage(msg);
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
         setIsLoading(false);
         setRefreshing(false);
       }
@@ -103,7 +105,11 @@ export const CompositionsScreen: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    fetchCompositions(search, activeFilter);
+    if (searchTimer.current) {
+      clearTimeout(searchTimer.current);
+      searchTimer.current = null;
+    }
+    void fetchCompositions(search, activeFilter);
   }, [fetchCompositions, activeFilter]);
 
   const handleSearchChange = (text: string) => {
@@ -230,7 +236,7 @@ export const CompositionsScreen: React.FC = () => {
             testID="filter-active-compositions"
           >
             <Text style={[styles.filterPillText, activeFilter === 'active' && styles.filterPillTextActive]}>
-              Active ({stats.active})
+              {activeFilter === 'active' || activeFilter === 'all' ? `Active (${stats.active})` : 'Active'}
             </Text>
           </TouchableOpacity>
 
@@ -242,7 +248,9 @@ export const CompositionsScreen: React.FC = () => {
                 testID="filter-inactive-compositions"
               >
                 <Text style={[styles.filterPillText, activeFilter === 'inactive' && styles.filterPillTextActive]}>
-                  Inactive ({stats.inactive})
+                  {activeFilter === 'inactive' || activeFilter === 'all'
+                    ? `Inactive (${stats.inactive})`
+                    : 'Inactive'}
                 </Text>
               </TouchableOpacity>
 
@@ -252,7 +260,7 @@ export const CompositionsScreen: React.FC = () => {
                 testID="filter-all-compositions"
               >
                 <Text style={[styles.filterPillText, activeFilter === 'all' && styles.filterPillTextActive]}>
-                  All ({stats.total})
+                  {activeFilter === 'all' ? `All (${stats.total})` : 'All'}
                 </Text>
               </TouchableOpacity>
             </>

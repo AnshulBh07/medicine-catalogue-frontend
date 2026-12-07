@@ -55,7 +55,7 @@ export const ProfileMenu: React.FC<ProfileMenuProps> = ({
         toValue: 1,
         duration: 220,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }).start();
 
       // When menu opens on web, blur active element so aria-hidden does not trap focus
@@ -74,7 +74,7 @@ export const ProfileMenu: React.FC<ProfileMenuProps> = ({
         toValue: 0,
         duration: 180,
         easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }).start(({ finished }) => {
         if (finished) {
           setModalVisible(false);

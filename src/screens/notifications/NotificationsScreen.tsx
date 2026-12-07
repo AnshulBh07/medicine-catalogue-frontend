@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,7 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { Icon, type IconName } from '../../components';
+import { ErrorState, Icon, type IconName } from '../../components';
 import {
   fetchNotifications,
   markAllNotificationsAsRead,
@@ -239,23 +239,56 @@ export const NotificationsScreen: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
-  const [_unreadCount, setUnreadCount] = useState<number>(0);
+  const [error, setError] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const isMarkingAllRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadNotifications = useCallback(
     async (targetPage: number = 1, filter: NotificationFilter = activeFilter, append: boolean = false) => {
+      const seq = ++requestSeqRef.current;
       try {
-        if (!append) setIsLoading(true);
+        if (!append) {
+          setIsLoading(true);
+          setError(null);
+        }
         const res = await fetchNotifications({ page: targetPage, limit: 20, filter });
-        setNotifications((prev) => (append ? [...prev, ...res.notifications] : res.notifications));
+        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
+        setNotifications((prev) => {
+          if (!append) return res.notifications;
+          const seen = new Set(prev.map((n) => n.id));
+          const merged = [...prev];
+          for (const next of res.notifications) {
+            if (!seen.has(next.id)) {
+              seen.add(next.id);
+              merged.push(next);
+            }
+          }
+          return merged;
+        });
         setHasMore(res.pagination.hasMore);
         setPage(targetPage);
-        setUnreadCount(res.unreadCount);
-      } catch {
-        // Graceful error fallback
+      } catch (err) {
+        if (!isMountedRef.current || seq !== requestSeqRef.current) return;
+        const msg = err instanceof Error ? err.message : 'Failed to load notifications. Please try again.';
+        if (!append) {
+          setError(msg);
+        } else {
+          Alert.alert('Error', msg);
+        }
       } finally {
-        setIsLoading(false);
-        setIsRefreshing(false);
-        setIsLoadingMore(false);
+        if (isMountedRef.current && seq === requestSeqRef.current) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+          setIsLoadingMore(false);
+        }
       }
     },
     [activeFilter],
@@ -277,29 +310,44 @@ export const NotificationsScreen: React.FC = () => {
   }, [activeFilter, hasMore, isLoading, isLoadingMore, loadNotifications, page]);
 
   const handleMarkAllRead = useCallback(async () => {
+    if (isMarkingAllRef.current) return;
+    isMarkingAllRef.current = true;
     try {
       await markAllNotificationsAsRead();
-      setNotifications((prev) =>
-        prev.map((item) => ({
-          ...item,
-          isRead: true,
-          readAt: new Date().toISOString(),
-        })),
-      );
-      setUnreadCount(0);
+      if (!isMountedRef.current) return;
+      if (activeFilter === 'unread') {
+        setNotifications([]);
+        setHasMore(false);
+      } else {
+        const nowIso = new Date().toISOString();
+        setNotifications((prev) =>
+          prev.map((item) => ({
+            ...item,
+            isRead: true,
+            readAt: item.readAt ?? nowIso,
+          })),
+        );
+      }
     } catch {
-      Alert.alert('Error', 'Failed to mark notifications as read. Please try again.');
+      if (isMountedRef.current) {
+        Alert.alert('Error', 'Failed to mark notifications as read. Please try again.');
+      }
+    } finally {
+      isMarkingAllRef.current = false;
     }
-  }, []);
+  }, [activeFilter]);
 
   const handlePressNotification = useCallback(
     async (item: NotificationItem) => {
       // Mark as read locally and in backend
       if (!item.isRead) {
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === item.id ? { ...n, isRead: true, readAt: new Date().toISOString() } : n)),
-        );
-        setUnreadCount((c) => Math.max(0, c - 1));
+        if (activeFilter === 'unread') {
+          setNotifications((prev) => prev.filter((n) => n.id !== item.id));
+        } else {
+          setNotifications((prev) =>
+            prev.map((n) => (n.id === item.id ? { ...n, isRead: true, readAt: new Date().toISOString() } : n)),
+          );
+        }
         void markNotificationAsRead(item.id).catch(() => {});
       }
 
@@ -352,7 +400,7 @@ export const NotificationsScreen: React.FC = () => {
         Alert.alert('Notice', 'Unable to open referenced details.');
       }
     },
-    [navigation],
+    [activeFilter, navigation],
   );
 
   // Group notifications chronologically
@@ -438,6 +486,13 @@ export const NotificationsScreen: React.FC = () => {
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="small" color="#059669" />
         </View>
+      ) : error && notifications.length === 0 ? (
+        <ErrorState
+          title="Failed to Load Notifications"
+          message={error}
+          onRetry={() => void loadNotifications(1, activeFilter, false)}
+          testID="notifications-error-state"
+        />
       ) : groupedData.length === 0 ? (
         <View style={styles.emptyContainer}>
           <View style={styles.emptyIconCircle}>

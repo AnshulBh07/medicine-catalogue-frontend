@@ -26,6 +26,7 @@ import { colors, fontWeights, theme } from '../../theme';
 import type { DailyShortageResult, ShortageItem, ShortageStatus } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
 import { formatShortageQuantity } from '../../utils/shortage.utils';
+import { getIstDateString } from '../../utils/ist-date.utils';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 type ShortageListRouteProp = RouteProp<RootStackParamList, 'ShortageNotebook'>;
@@ -46,11 +47,7 @@ const MONTH_NAMES = [
 ];
 
 function getUtcTodayStr(): string {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getIstDateString();
 }
 
 function formatDateDisplay(dateStr: string): { formatted: string; subtitle: string; isToday: boolean } {
@@ -96,6 +93,12 @@ export const ShortageListScreen: React.FC = () => {
 
   const isMountedRef = React.useRef<boolean>(true);
   const requestSeqRef = React.useRef<number>(0);
+
+  React.useEffect(() => {
+    if (route.params?.initialDate) {
+      setSelectedDate(route.params.initialDate);
+    }
+  }, [route.params?.initialDate]);
 
   React.useEffect(() => {
     isMountedRef.current = true;
@@ -286,7 +289,7 @@ export const ShortageListScreen: React.FC = () => {
     <AppScreen
       headerProps={{
         title: 'Daily Shortage Notebook',
-        subtitle: "Today's medicines to order",
+        subtitle: isToday ? "Today's medicines to order" : `Medicines for ${formatted}`,
         showBack: true,
         onBack: () => navigation.goBack(),
       }}

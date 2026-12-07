@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  FlatList,
   Image,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -280,6 +280,14 @@ export const MedicinesScreen: React.FC = () => {
     return Math.ceil(highest / 500) * 500;
   }, [medicines]);
 
+  const compositionsById = useMemo(() => {
+    const map = new Map<string, PublicComposition>();
+    for (const comp of compositions) {
+      map.set(comp.id, comp);
+    }
+    return map;
+  }, [compositions]);
+
   const filteredMedicines = useMemo(() => {
     let result = [...medicines];
 
@@ -309,10 +317,10 @@ export const MedicinesScreen: React.FC = () => {
       );
     }
 
-    // 2. Salt + Strength Paired Criteria (AND Behavior)
+    // 2. Salt + Strength Paired Criteria (AND Behavior) — O(1) composition lookup (OPT-04)
     if (advancedFilters.saltCriteria.length > 0) {
       result = result.filter((m) => {
-        const comp = compositions.find((c) => c.id === m.composition?.id);
+        const comp = m.composition?.id ? compositionsById.get(m.composition.id) : undefined;
         const compText = (m.composition?.displayText || '').toLowerCase();
         const medName = m.name.toLowerCase();
 
@@ -462,7 +470,7 @@ export const MedicinesScreen: React.FC = () => {
     sortBy,
     sortOrder,
     advancedFilters,
-    compositions,
+    compositionsById,
   ]);
 
   const handleCardPress = (id: string) => {
@@ -598,10 +606,16 @@ export const MedicinesScreen: React.FC = () => {
           }
         />
       ) : (
-        <ScrollView
+        <FlatList
+          data={filteredMedicines}
+          keyExtractor={(item) => item.id}
           style={styles.listContainer}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          removeClippedSubviews={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -610,8 +624,7 @@ export const MedicinesScreen: React.FC = () => {
               tintColor="#085444"
             />
           }
-        >
-          {filteredMedicines.map((medicine) => {
+          renderItem={({ item: medicine }) => {
             const formKey = (medicine.form || 'OTHER').toUpperCase();
             const badgeColor = FORM_BADGE_COLORS[formKey] || FORM_BADGE_COLORS.OTHER;
             const formLabel = formatFormLabel(medicine.form);
@@ -619,7 +632,6 @@ export const MedicinesScreen: React.FC = () => {
 
             return (
               <TouchableOpacity
-                key={medicine.id}
                 style={styles.medicineCard}
                 onPress={() => handleCardPress(medicine.id)}
                 activeOpacity={0.7}
@@ -686,8 +698,8 @@ export const MedicinesScreen: React.FC = () => {
                 </View>
               </TouchableOpacity>
             );
-          })}
-        </ScrollView>
+          }}
+        />
       )}
 
       {/* Floating Action Button for Add Medicine (ADMIN only) */}

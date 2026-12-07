@@ -22,6 +22,7 @@ export interface ResolveLocationOptions {
 }
 
 export const LOCATION_TIMEOUT_MS = 8000;
+export const REVERSE_GEOCODE_TIMEOUT_MS = 3500;
 
 export const DEFAULT_LOCATION = {
   latitude: 28.8527,
@@ -172,12 +173,22 @@ export async function resolveLocation(
 
         let locationName = 'New Delhi';
         try {
-          const geocoded = await Location.reverseGeocodeAsync({ latitude, longitude });
+          let geocodeTimer: ReturnType<typeof setTimeout> | null = null;
+          const geocoded = await Promise.race([
+            Location.reverseGeocodeAsync({ latitude, longitude }),
+            new Promise<never>((_, reject) => {
+              geocodeTimer = setTimeout(() => {
+                reject(new Error('Reverse geocode timed out'));
+              }, REVERSE_GEOCODE_TIMEOUT_MS);
+            }),
+          ]).finally(() => {
+            if (geocodeTimer !== null) clearTimeout(geocodeTimer);
+          });
           if (geocoded && geocoded.length > 0) {
             locationName = formatGeocodedAddress(geocoded[0]);
           }
         } catch {
-          // Reverse geocoding failed; use fallback name
+          // Reverse geocoding failed or timed out; use fallback name
         }
 
         const resolved: ResolvedLocation = {

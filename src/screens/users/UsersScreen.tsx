@@ -1,5 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import {
+  ActivityIndicator,
+  FlatList,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -54,6 +56,10 @@ export const UsersScreen: React.FC = () => {
   const [isSortModalVisible, setIsSortModalVisible] = useState(false);
 
   const [users, setUsers] = useState<PublicUser[]>([]);
+  const [totalUsers, setTotalUsers] = useState<number>(0);
+  const [page, setPage] = useState<number>(1);
+  const [hasMore, setHasMore] = useState<boolean>(false);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,11 +85,13 @@ export const UsersScreen: React.FC = () => {
     return () => clearTimeout(timer);
   }, [search]);
 
-  const fetchUsers = useCallback(async () => {
+  const fetchUsers = useCallback(async (targetPage: number = 1, append: boolean = false) => {
     const requestSeq = ++requestSeqRef.current;
     try {
       if (!isMountedRef.current) return;
-      setError(null);
+      if (!append) {
+        setError(null);
+      }
       let roleParam: UserRole | undefined;
       let activeParam: boolean | undefined;
 
@@ -96,20 +104,42 @@ export const UsersScreen: React.FC = () => {
         search: debouncedSearch.trim() || undefined,
         role: roleParam,
         active: activeParam,
+        ...(targetPage > 1 ? { page: targetPage } : {}),
         sortBy,
         sortOrder,
       });
 
       if (!isMountedRef.current || requestSeq !== requestSeqRef.current) return;
-      setUsers(response.users);
+      const incoming = response.users || [];
+      let mergedLength = incoming.length;
+      setUsers((prev) => {
+        if (!append) return incoming;
+        const seen = new Set(prev.map((u) => u.id));
+        const merged = [...prev];
+        for (const u of incoming) {
+          if (!seen.has(u.id)) {
+            seen.add(u.id);
+            merged.push(u);
+          }
+        }
+        mergedLength = merged.length;
+        return merged;
+      });
+      const resolvedTotal = typeof response.total === 'number' ? response.total : mergedLength;
+      setTotalUsers(resolvedTotal);
+      setPage(targetPage);
+      setHasMore(incoming.length > 0 && mergedLength < resolvedTotal);
     } catch (err) {
       if (!isMountedRef.current || requestSeq !== requestSeqRef.current) return;
-      const msg = err instanceof Error ? err.message : 'Failed to load user accounts';
-      setError(msg);
+      if (!append) {
+        const msg = err instanceof Error ? err.message : 'Failed to load user accounts';
+        setError(msg);
+      }
     } finally {
       if (isMountedRef.current && requestSeq === requestSeqRef.current) {
         setIsLoading(false);
         setIsRefreshing(false);
+        setIsLoadingMore(false);
       }
     }
   }, [debouncedSearch, activeFilter, sortBy, sortOrder]);
@@ -117,14 +147,20 @@ export const UsersScreen: React.FC = () => {
   useFocusEffect(
     useCallback(() => {
       if (isAdmin) {
-        fetchUsers();
+        void fetchUsers(1, false);
       }
     }, [fetchUsers, isAdmin]),
   );
 
   const handleRefresh = () => {
     setIsRefreshing(true);
-    fetchUsers();
+    void fetchUsers(1, false);
+  };
+
+  const handleLoadMore = () => {
+    if (isLoadingMore || isLoading || !hasMore) return;
+    setIsLoadingMore(true);
+    void fetchUsers(page + 1, true);
   };
 
   const handleSelectSort = (newSortBy: UserSortField, newSortOrder: SortOrder) => {
@@ -259,10 +295,16 @@ export const UsersScreen: React.FC = () => {
           }
         />
       ) : (
-        <ScrollView
+        <FlatList
+          data={users}
+          keyExtractor={(item) => item.id}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.listContent}
           style={styles.listScrollView}
+          initialNumToRender={15}
+          maxToRenderPerBatch={15}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.4}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -271,14 +313,23 @@ export const UsersScreen: React.FC = () => {
               tintColor={colors.primary}
             />
           }
-        >
-          <View style={styles.listHeader}>
-            <Text style={styles.resultsCountText}>
-              Showing {users.length} {users.length === 1 ? 'user' : 'users'} • {getSortDisplayLabel()}
-            </Text>
-          </View>
-
-          {users.map((item) => {
+          ListHeaderComponent={
+            <View style={styles.listHeader}>
+              <Text style={styles.resultsCountText}>
+                Showing {users.length}
+                {totalUsers > users.length ? ` of ${totalUsers}` : ''}{' '}
+                {users.length === 1 ? 'user' : 'users'} • {getSortDisplayLabel()}
+              </Text>
+            </View>
+          }
+          ListFooterComponent={
+            isLoadingMore ? (
+              <View style={{ paddingVertical: 16, alignItems: 'center' }}>
+                <ActivityIndicator size="small" color={colors.primary} />
+              </View>
+            ) : null
+          }
+          renderItem={({ item }) => {
             const initials = item.name.trim()
               ? item.name.trim().slice(0, 2).toUpperCase()
               : 'US';
@@ -286,7 +337,6 @@ export const UsersScreen: React.FC = () => {
 
             return (
               <Card
-                key={item.id}
                 style={styles.userCard}
                 onPress={() => navigation.navigate('UserDetails', { id: item.id })}
                 testID={`user-card-${item.id}`}
@@ -357,8 +407,8 @@ export const UsersScreen: React.FC = () => {
                 </View>
               </Card>
             );
-          })}
-        </ScrollView>
+          }}
+        />
       )}
 
       {/* Add User Floating Action Button: fixed bottom-right outside scroll content */}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -25,6 +25,7 @@ import { userAdminService } from '../../services/user-admin.service';
 import { colors, fontSizes, fontWeights, theme } from '../../theme';
 import type { PublicUser, UserRole } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
+import { isValidPhoneNumber, parseStrictSalaryInput } from '../../utils/validation.utils';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 type EditUserRouteProp = RouteProp<RootStackParamList, 'EditUser'>;
@@ -32,7 +33,7 @@ type EditUserRouteProp = RouteProp<RootStackParamList, 'EditUser'>;
 export const EditUserScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<EditUserRouteProp>();
-  const { user: currentAdmin, isAdmin } = useAuth();
+  const { user: currentAdmin, isAdmin, updateUser } = useAuth();
   const userId = route.params?.id;
 
   const [initialUser, setInitialUser] = useState<PublicUser | null>(null);
@@ -50,6 +51,15 @@ export const EditUserScreen: React.FC = () => {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const isSelf = currentAdmin?.id === userId;
 
@@ -157,10 +167,21 @@ export const EditUserScreen: React.FC = () => {
       }
     }
 
-    if (password && password.length < 8) {
+    if (trimmedPhone && !isValidPhoneNumber(trimmedPhone)) {
+      errors.phone = 'Phone number must be between 7 and 20 characters';
+    }
+
+    if (password && !password.trim()) {
+      errors.password = 'New password cannot be whitespace only';
+    } else if (password && password.length < 8) {
       errors.password = 'New password must be at least 8 characters';
     } else if (password && password.length > 128) {
       errors.password = 'Password cannot exceed 128 characters';
+    }
+
+    const parsedSalary = parseStrictSalaryInput(monthlySalary);
+    if (!parsedSalary.valid) {
+      errors.monthlySalary = parsedSalary.reason || 'Please enter a valid monthly salary';
     }
 
     setFieldErrors(errors);
@@ -168,29 +189,44 @@ export const EditUserScreen: React.FC = () => {
   };
 
   const handleUpdateUser = async () => {
+    if (isSubmittingRef.current) return;
     if (!validateForm()) {
       return;
     }
 
+    const parsedSalary = parseStrictSalaryInput(monthlySalary);
+    if (!parsedSalary.valid) return;
+
+    isSubmittingRef.current = true;
     try {
       setIsSubmitting(true);
       setGeneralError(null);
 
-      await userAdminService.updateUser(initialUser.id, {
+      const updated = await userAdminService.updateUser(initialUser.id, {
         name: name.trim(),
         email: email.trim() ? email.trim().toLowerCase() : null,
         phone: phone.trim() ? phone.trim() : null,
         role: isSelf ? undefined : role,
         active: isSelf ? undefined : active,
         password: password.trim() ? password : undefined,
-        monthlySalary: monthlySalary.trim() ? Number(monthlySalary.replace(/[^0-9.]/g, '')) : null,
+        monthlySalary: parsedSalary.value,
       });
 
-      navigation.goBack();
+      if (isSelf && updated) {
+        await updateUser(updated);
+      }
+
+      if (isMountedRef.current) {
+        navigation.goBack();
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update user';
-      setGeneralError(msg);
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to update user';
+        setGeneralError(msg);
+        setIsSubmitting(false);
+      }
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 

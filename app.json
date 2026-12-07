@@ -25,13 +25,25 @@
 			"expo-font",
 			"expo-asset",
 			[
+				"expo-image-picker",
+				{
+					"cameraPermission": "Allow A.P. Pharmacy to use the camera to scan medicine packaging.",
+					"photosPermission": "Allow A.P. Pharmacy to access your photo library to scan medicine packaging.",
+					"microphonePermission": false
+				}
+			],
+			[
 				"expo-build-properties",
 				{
 					"android": {
 						"usesCleartextTraffic": true
+					},
+					"ios": {
+						"useFrameworks": "static"
 					}
 				}
-			]
+			],
+			"./plugins/withMlKitTextRecognition"
 		],
 		"extra": {
 			"eas": {

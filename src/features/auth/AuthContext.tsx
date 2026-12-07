@@ -12,6 +12,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { INACTIVITY_EXPIRY_MS, storage } from '../../lib/storage';
 import { apiClient, isJwtExpired } from '../../services/api-client';
 import type { PublicUser } from '../../types/models';
+import { clearAllOcrReviewSessions } from '../../services/ocrReviewSessionStore';
 import { authService } from './authService';
 
 export const isSessionExpiredByInactivity = (
@@ -47,12 +48,21 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const isLoggingOutRef = useRef<boolean>(false);
   const sessionVersionRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const logout = useCallback(async (): Promise<void> => {
     if (isLoggingOutRef.current) return;
     isLoggingOutRef.current = true;
     // Invalidate any in-flight bootstrap/refresh/login operations immediately
     sessionVersionRef.current += 1;
+    clearAllOcrReviewSessions();
     apiClient.setToken(null);
     setToken(null);
     setUser(null);
@@ -322,11 +332,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       });
 
       // If logout occurred while login was in flight, do not restore session
-      if (sessionVersionRef.current !== startVersion) {
+      if (!isMountedRef.current || sessionVersionRef.current !== startVersion) {
         return;
       }
 
       sessionVersionRef.current += 1;
+      const committedVersion = sessionVersionRef.current;
 
       const now = Date.now();
       const storagePromises: Promise<void>[] = [
@@ -339,6 +350,11 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       }
       await Promise.all(storagePromises);
 
+      if (!isMountedRef.current || sessionVersionRef.current !== committedVersion) {
+        await storage.clearAuth();
+        return;
+      }
+
       apiClient.setToken(response.accessToken);
       setToken(response.accessToken);
       setUser(response.user);
@@ -348,22 +364,32 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   );
 
   const updateUser = useCallback(async (updatedUser: PublicUser): Promise<void> => {
+    const startVersion = sessionVersionRef.current;
     await Promise.all([
       storage.setUser(updatedUser),
       storage.setLastActiveTime(Date.now()),
     ]);
-    setUser(updatedUser);
+    if (isMountedRef.current && sessionVersionRef.current === startVersion) {
+      setUser(updatedUser);
+    }
   }, []);
 
   const refreshUser = useCallback(async (): Promise<PublicUser | null> => {
+    const startVersion = sessionVersionRef.current;
     try {
       const profileRes = await apiClient.get<{ user: PublicUser }>('/users/me');
+      if (!isMountedRef.current || sessionVersionRef.current !== startVersion) {
+        return null;
+      }
       if (profileRes?.user) {
         const freshUser = profileRes.user;
         await Promise.all([
           storage.setUser(freshUser),
           storage.setLastActiveTime(Date.now()),
         ]);
+        if (!isMountedRef.current || sessionVersionRef.current !== startVersion) {
+          return null;
+        }
         setUser(freshUser);
         return freshUser;
       }

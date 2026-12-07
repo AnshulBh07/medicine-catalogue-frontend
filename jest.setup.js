@@ -108,6 +108,39 @@ jest.mock('expo-location', () => ({
   ]),
 }));
 
+// Mock expo-file-system (Expo SDK 57 File / Paths API)
+jest.mock('expo-file-system', () => {
+  const mockDelete = jest.fn();
+  return {
+    Paths: {
+      cache: { uri: 'file:///app/cache/' },
+      document: { uri: 'file:///app/document/' },
+      bundle: { uri: 'file:///app/bundle/' },
+    },
+    File: jest.fn().mockImplementation((uri) => ({
+      uri,
+      exists: true,
+      delete: mockDelete,
+    })),
+    __mockDelete: mockDelete,
+  };
+});
+
+// Mock @react-native-ml-kit/text-recognition native boundary
+jest.mock('@react-native-ml-kit/text-recognition', () => ({
+  __esModule: true,
+  TextRecognitionScript: {
+    LATIN: 'Latin',
+    CHINESE: 'Chinese',
+    DEVANAGARI: 'Devanagari',
+    JAPANESE: 'Japanese',
+    KOREAN: 'Korean',
+  },
+  default: {
+    recognize: jest.fn(),
+  },
+}));
+
 // Mock open-meteo calls in global fetch
 const originalFetch = global.fetch;
 global.fetch = jest.fn().mockImplementation((url, options) => {

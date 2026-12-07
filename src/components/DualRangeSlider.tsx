@@ -48,6 +48,8 @@ export function DualRangeSlider({
   const startHighRef = useRef(highValue);
   const trackWidthRef = useRef(0);
   const usableWidthRef = useRef(0);
+  const boundsRef = useRef({ min, max, step, onChange });
+  boundsRef.current = { min, max, step, onChange };
 
   useEffect(() => {
     setLocalLow(lowValue);
@@ -74,17 +76,20 @@ export function DualRangeSlider({
       },
       onPanResponderMove: (_evt, gestureState) => {
         if (usableWidthRef.current <= 0) return;
+        const { min: curMin, max: curMax, step: curStep, onChange: curOnChange } = boundsRef.current;
+        const range = curMax - curMin;
+        if (range <= 0) return;
         const startPixel =
-          ((startLowRef.current - min) / (max - min)) * usableWidthRef.current;
+          ((startLowRef.current - curMin) / range) * usableWidthRef.current;
         const newPixel = startPixel + gestureState.dx;
         const rawVal =
-          min + (newPixel / usableWidthRef.current) * (max - min);
-        const stepped = Math.round((rawVal - min) / step) * step + min;
-        const clamped = Math.min(Math.max(min, stepped), highRef.current);
+          curMin + (newPixel / usableWidthRef.current) * range;
+        const stepped = Math.round((rawVal - curMin) / curStep) * curStep + curMin;
+        const clamped = Math.min(Math.max(curMin, stepped), highRef.current);
         if (clamped !== lowRef.current) {
           lowRef.current = clamped;
           setLocalLow(clamped);
-          onChange(clamped, highRef.current);
+          curOnChange(clamped, highRef.current);
         }
       },
     }),
@@ -99,17 +104,20 @@ export function DualRangeSlider({
       },
       onPanResponderMove: (_evt, gestureState) => {
         if (usableWidthRef.current <= 0) return;
+        const { min: curMin, max: curMax, step: curStep, onChange: curOnChange } = boundsRef.current;
+        const range = curMax - curMin;
+        if (range <= 0) return;
         const startPixel =
-          ((startHighRef.current - min) / (max - min)) * usableWidthRef.current;
+          ((startHighRef.current - curMin) / range) * usableWidthRef.current;
         const newPixel = startPixel + gestureState.dx;
         const rawVal =
-          min + (newPixel / usableWidthRef.current) * (max - min);
-        const stepped = Math.round((rawVal - min) / step) * step + min;
-        const clamped = Math.max(Math.min(max, stepped), lowRef.current);
+          curMin + (newPixel / usableWidthRef.current) * range;
+        const stepped = Math.round((rawVal - curMin) / curStep) * curStep + curMin;
+        const clamped = Math.max(Math.min(curMax, stepped), lowRef.current);
         if (clamped !== highRef.current) {
           highRef.current = clamped;
           setLocalHigh(clamped);
-          onChange(lowRef.current, clamped);
+          curOnChange(lowRef.current, clamped);
         }
       },
     }),

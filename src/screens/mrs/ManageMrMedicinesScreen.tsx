@@ -55,6 +55,8 @@ export const ManageMrMedicinesScreen: React.FC = () => {
 
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
+  const searchSeqRef = useRef(0);
+  const isSavingRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -90,79 +92,10 @@ export const ManageMrMedicinesScreen: React.FC = () => {
         setSelectedIds(assignedSet);
         setInitialAssignedIds(new Set(assignedSet));
 
-        if (medsRes && Array.isArray(medsRes.medicines) && medsRes.medicines.length > 0) {
+        if (medsRes && Array.isArray(medsRes.medicines)) {
           setMedicines(medsRes.medicines);
         } else {
-          // If catalogue has no records or DB is empty, provide fallback sample medicines
-          const fallback = [
-            {
-              id: 'med-1',
-              name: 'Paracetamol 500mg Tablet',
-              composition: { id: 'comp-1', displayText: 'Paracetamol 500mg' },
-              form: 'TABLET' as const,
-              packQuantity: 10,
-              packUnit: 'TABLET' as const,
-              shortDescription: 'Analgesic / Antipyretic',
-              imageUrl: null,
-              uses: 'Pain relief and fever reduction',
-              recommendedAgeGroup: 'Adults and children over 12',
-              directions: 'Take 1-2 tablets every 4-6 hours as needed',
-              warnings: 'Do not exceed 4g in 24 hours',
-              storageInstructions: 'Store below 25°C',
-              barcode: null,
-              prescriptionRequired: false,
-              manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-              mr: null,
-              active: true,
-              createdAt: '2026-01-01T00:00:00.000Z',
-              updatedAt: '2026-01-01T00:00:00.000Z',
-            },
-            {
-              id: 'med-2',
-              name: 'Amoxicillin 500mg Capsule',
-              composition: { id: 'comp-2', displayText: 'Amoxicillin 500mg' },
-              form: 'CAPSULE' as const,
-              packQuantity: 15,
-              packUnit: 'CAPSULE' as const,
-              shortDescription: 'Antibiotic',
-              imageUrl: null,
-              uses: 'Bacterial infections',
-              recommendedAgeGroup: 'Adults',
-              directions: 'Take 1 capsule 3 times daily',
-              warnings: 'Complete full course of antibiotics',
-              storageInstructions: 'Store in a dry place',
-              barcode: null,
-              prescriptionRequired: true,
-              manufacturer: { id: 'mfg-2', name: 'Global Pharma' },
-              mr: null,
-              active: true,
-              createdAt: '2026-01-01T00:00:00.000Z',
-              updatedAt: '2026-01-01T00:00:00.000Z',
-            },
-            {
-              id: 'med-3',
-              name: 'Cetirizine 10mg Tablet',
-              composition: { id: 'comp-3', displayText: 'Cetirizine 10mg' },
-              form: 'TABLET' as const,
-              packQuantity: 10,
-              packUnit: 'TABLET' as const,
-              shortDescription: 'Antihistamine',
-              imageUrl: null,
-              uses: 'Allergies and hay fever',
-              recommendedAgeGroup: 'Adults and children over 6',
-              directions: 'Take 1 tablet daily',
-              warnings: 'May cause drowsiness',
-              storageInstructions: 'Store below 30°C',
-              barcode: null,
-              prescriptionRequired: false,
-              manufacturer: { id: 'mfg-1', name: 'Acme Pharma Ltd.' },
-              mr: null,
-              active: true,
-              createdAt: '2026-01-01T00:00:00.000Z',
-              updatedAt: '2026-01-01T00:00:00.000Z',
-            },
-          ];
-          setMedicines(fallback);
+          setMedicines([]);
         }
       }
     } catch (err: unknown) {
@@ -175,7 +108,7 @@ export const ManageMrMedicinesScreen: React.FC = () => {
         setIsLoading(false);
       }
     }
-  }, [mrId]);
+  }, [isAdmin, mrId]);
 
   useEffect(() => {
     loadInitialData();
@@ -183,6 +116,7 @@ export const ManageMrMedicinesScreen: React.FC = () => {
 
   // Search medicines via API
   const searchMedicines = useCallback(async (query: string) => {
+    const seq = ++searchSeqRef.current;
     try {
       setIsSearching(true);
       const params = new URLSearchParams();
@@ -190,13 +124,13 @@ export const ManageMrMedicinesScreen: React.FC = () => {
         params.append('search', query.trim());
       }
       const response = await apiClient.get<{ medicines: PublicMedicine[] }>(`/medicines?${params.toString()}`);
-      if (isMountedRef.current && response && Array.isArray(response.medicines)) {
+      if (isMountedRef.current && seq === searchSeqRef.current && response && Array.isArray(response.medicines)) {
         setMedicines(response.medicines);
       }
     } catch {
       // Keep existing list on error
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === searchSeqRef.current) {
         setIsSearching(false);
       }
     }
@@ -225,6 +159,8 @@ export const ManageMrMedicinesScreen: React.FC = () => {
 
   // Save assignments
   const handleSave = async () => {
+    if (isSavingRef.current) return;
+    isSavingRef.current = true;
     try {
       setIsSaving(true);
       setErrorMessage(null);
@@ -246,6 +182,7 @@ export const ManageMrMedicinesScreen: React.FC = () => {
         }
       }
     } finally {
+      isSavingRef.current = false;
       if (isMountedRef.current) {
         setIsSaving(false);
       }

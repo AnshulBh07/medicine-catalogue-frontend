@@ -84,9 +84,21 @@ export const AutocompleteInput: React.FC<AutocompleteInputProps> = ({
   const [reduceMotion, setReduceMotion] = useState(false);
 
   useEffect(() => {
+    let mounted = true;
     AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => setReduceMotion(enabled))
-      .catch(() => setReduceMotion(false));
+      .then((enabled) => {
+        if (mounted) setReduceMotion(enabled);
+      })
+      .catch(() => {
+        if (mounted) setReduceMotion(false);
+      });
+    return () => {
+      mounted = false;
+      if (blurTimeoutRef.current) {
+        clearTimeout(blurTimeoutRef.current);
+        blurTimeoutRef.current = null;
+      }
+    };
   }, []);
 
   const isTest = typeof process !== 'undefined' && process.env.NODE_ENV === 'test';

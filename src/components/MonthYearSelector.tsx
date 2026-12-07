@@ -53,6 +53,7 @@ export interface MonthYearSelectorProps {
   helperText?: string;
   disabled?: boolean;
   clearable?: boolean;
+  dayStrategy?: 'first' | 'last';
   testID?: string;
   modalTestID?: string;
 }
@@ -71,10 +72,18 @@ export function parseMonthYear(dateStr?: string | null): { year: number; month: 
 }
 
 /**
- * Formats year and 1-indexed month to standard YYYY-MM-01 API format
+ * Formats year and 1-indexed month to API YYYY-MM-DD format (day 01 or last day of month)
  */
-export function formatMonthYearToApi(year: number, month: number): string {
+export function formatMonthYearToApi(
+  year: number,
+  month: number,
+  dayStrategy: 'first' | 'last' = 'first',
+): string {
   const m = String(month).padStart(2, '0');
+  if (dayStrategy === 'last') {
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return `${year}-${m}-${String(lastDay).padStart(2, '0')}`;
+  }
   return `${year}-${m}-01`;
 }
 
@@ -98,6 +107,7 @@ export const MonthYearSelector: React.FC<MonthYearSelectorProps> = ({
   helperText,
   disabled = false,
   clearable = true,
+  dayStrategy = 'first',
   testID,
   modalTestID = 'month-picker-modal',
 }) => {
@@ -128,7 +138,7 @@ export const MonthYearSelector: React.FC<MonthYearSelectorProps> = ({
 
   const handleSelectMonth = (monthIndex: number) => {
     const month = monthIndex + 1;
-    const apiValue = formatMonthYearToApi(selectedYear, month);
+    const apiValue = formatMonthYearToApi(selectedYear, month, dayStrategy);
     onChange(apiValue);
     setModalVisible(false);
   };

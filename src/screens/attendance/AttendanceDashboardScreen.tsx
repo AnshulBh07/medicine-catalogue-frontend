@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -23,6 +23,7 @@ import {
 import { useAuth } from '../../features/auth';
 import { attendanceService } from '../../services/attendanceService';
 import { colors, fontSizes, fontWeights, theme } from '../../theme';
+import { getIstDateParts } from '../../utils/ist-date.utils';
 import type { AttendanceDashboardSummary } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
 
@@ -56,19 +57,30 @@ export const AttendanceDashboardScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const { isAdmin } = useAuth();
 
-  const now = new Date();
-  const [selectedYear, setSelectedYear] = useState<number>(now.getFullYear());
-  const [selectedMonth, setSelectedMonth] = useState<number>(now.getMonth() + 1);
+  const istNow = getIstDateParts();
+  const [selectedYear, setSelectedYear] = useState<number>(istNow.year);
+  const [selectedMonth, setSelectedMonth] = useState<number>(istNow.month);
+  const [modalYear, setModalYear] = useState<number>(istNow.year);
 
   const [summary, setSummary] = useState<AttendanceDashboardSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Month Selector Modal
   const [showMonthModal, setShowMonthModal] = useState(false);
 
   const fetchSummary = useCallback(async (isRefresh = false) => {
+    const seq = ++fetchSeqRef.current;
     try {
       if (isRefresh) {
         setIsRefreshing(true);
@@ -77,13 +89,17 @@ export const AttendanceDashboardScreen: React.FC = () => {
       }
       setError(null);
       const data = await attendanceService.getAttendanceSummary(selectedYear, selectedMonth);
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
       setSummary(data);
     } catch (err) {
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
       const msg = err instanceof Error ? err.message : 'Failed to load attendance dashboard';
       setError(msg);
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [selectedYear, selectedMonth]);
 
@@ -95,15 +111,21 @@ export const AttendanceDashboardScreen: React.FC = () => {
     }, [fetchSummary, isAdmin]),
   );
 
+  const handleOpenMonthModal = () => {
+    setModalYear(selectedYear);
+    setShowMonthModal(true);
+  };
+
   const handlePrevYear = () => {
-    setSelectedYear((y) => Math.max(2000, y - 1));
+    setModalYear((y) => Math.max(2000, y - 1));
   };
 
   const handleNextYear = () => {
-    setSelectedYear((y) => Math.min(2100, y + 1));
+    setModalYear((y) => Math.min(2100, y + 1));
   };
 
   const handleSelectMonth = (mIndex: number) => {
+    setSelectedYear(modalYear);
     setSelectedMonth(mIndex + 1);
     setShowMonthModal(false);
   };
@@ -137,6 +159,7 @@ export const AttendanceDashboardScreen: React.FC = () => {
   const todayAbsentPct = totalEmployeesCount > 0 ? ((todayAbsent / totalEmployeesCount) * 100).toFixed(1) : '0';
   const todayHalfDayPct = totalEmployeesCount > 0 ? ((todayHalfDay / totalEmployeesCount) * 100).toFixed(1) : '0';
   const todayLeavePct = totalEmployeesCount > 0 ? ((todayLeave / totalEmployeesCount) * 100).toFixed(1) : '0';
+  const todayLatePct = totalEmployeesCount > 0 ? ((todayLate / totalEmployeesCount) * 100).toFixed(1) : '0';
 
   const overallPresentDays = summary?.overall.presentDays ?? 0;
   const overallAbsentDays = summary?.overall.absentDays ?? 0;
@@ -177,7 +200,7 @@ export const AttendanceDashboardScreen: React.FC = () => {
         <View style={styles.filterRow}>
           <TouchableOpacity
             style={styles.monthSelectorButton}
-            onPress={() => setShowMonthModal(true)}
+            onPress={handleOpenMonthModal}
             activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel={`Select Month, current is ${monthLabel}`}
@@ -263,7 +286,7 @@ export const AttendanceDashboardScreen: React.FC = () => {
                 </View>
                 <Text style={styles.statCount}>{todayLate}</Text>
                 <Text style={styles.statLabel}>Late</Text>
-                <Text style={styles.statSubText}>0%</Text>
+                <Text style={styles.statSubText}>{todayLatePct}%</Text>
               </View>
             </View>
 
@@ -474,7 +497,7 @@ export const AttendanceDashboardScreen: React.FC = () => {
                 <Icon name="chevron-left" size={18} color="#0F172A" />
               </TouchableOpacity>
 
-              <Text style={styles.modalTitle} testID="attendance-modal-year">{selectedYear}</Text>
+              <Text style={styles.modalTitle} testID="attendance-modal-year">{modalYear}</Text>
 
               <TouchableOpacity
                 onPress={handleNextYear}
@@ -489,7 +512,7 @@ export const AttendanceDashboardScreen: React.FC = () => {
 
             <View style={styles.monthGrid}>
               {MONTH_NAMES.map((name, index) => {
-                const isSelected = selectedMonth === index + 1;
+                const isSelected = modalYear === selectedYear && selectedMonth === index + 1;
                 return (
                   <TouchableOpacity
                     key={name}

@@ -33,6 +33,7 @@ import {
   formatShortageQuantity,
   formatShortageUnit,
 } from '../../utils/shortage.utils';
+import { getIstDateString } from '../../utils/ist-date.utils';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 type DetailsRouteProp = RouteProp<RootStackParamList, 'ShortageDetails'>;
@@ -55,11 +56,7 @@ const MONTH_NAMES = [
 const QUICK_QUANTITIES = [1, 5, 10, 20, 50];
 
 function getUtcTodayStr(): string {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getIstDateString();
 }
 
 function formatDateDisplay(dateStr: string): string {
@@ -115,6 +112,20 @@ export const ShortageDetailsScreen: React.FC = () => {
   const [isUpdatingStatus, setIsUpdatingStatus] = useState<boolean>(false);
 
   const isMountedRef = React.useRef<boolean>(true);
+  const isUpdatingStatusRef = React.useRef<boolean>(false);
+  const isRemovingRef = React.useRef<boolean>(false);
+  const isSavingEditRef = React.useRef<boolean>(false);
+
+  const openEditQtyModal = () => {
+    if (!item) return;
+    setEditQtyValue(String(item.quantity));
+    setEditCurrentQtyValue(
+      item.currentQuantity != null ? String(item.currentQuantity) : '',
+    );
+    setEditUnitValue(item.unit || 'PACK');
+    setEditNoteValue(item.note || '');
+    setShowEditQtyModal(true);
+  };
 
   React.useEffect(() => {
     isMountedRef.current = true;
@@ -189,7 +200,7 @@ export const ShortageDetailsScreen: React.FC = () => {
   };
 
   const handleStatusTransition = async () => {
-    if (!item || isUpdatingStatus) return;
+    if (!item || isUpdatingStatus || isUpdatingStatusRef.current) return;
 
     let newStatus: ShortageStatus = 'ORDERED';
     if (item.status === 'PENDING') {
@@ -200,38 +211,54 @@ export const ShortageDetailsScreen: React.FC = () => {
       newStatus = 'PENDING';
     }
 
+    isUpdatingStatusRef.current = true;
     try {
       setIsUpdatingStatus(true);
       const res = await shortageService.patchShortageItem(item.id, {
         status: newStatus,
       });
-      setItem(res.shortageItem);
+      if (isMountedRef.current) {
+        setItem(res.shortageItem);
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update status';
-      Alert.alert('Error', msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to update status';
+        Alert.alert('Error', msg);
+      }
     } finally {
-      setIsUpdatingStatus(false);
+      isUpdatingStatusRef.current = false;
+      if (isMountedRef.current) {
+        setIsUpdatingStatus(false);
+      }
     }
   };
 
   const handleConfirmRemove = async () => {
-    if (!item) return;
+    if (!item || isRemovingRef.current) return;
 
+    isRemovingRef.current = true;
     try {
       setIsRemoving(true);
       await shortageService.deleteShortageItem(item.id);
-      setShowRemoveModal(false);
-      navigation.goBack();
+      if (isMountedRef.current) {
+        setShowRemoveModal(false);
+        navigation.goBack();
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to remove shortage item';
-      Alert.alert('Error', msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to remove shortage item';
+        Alert.alert('Error', msg);
+      }
     } finally {
-      setIsRemoving(false);
+      isRemovingRef.current = false;
+      if (isMountedRef.current) {
+        setIsRemoving(false);
+      }
     }
   };
 
   const handleSaveQuantityAndNote = async () => {
-    if (!item) return;
+    if (!item || isSavingEditRef.current) return;
 
     const numericQty = parseInt(editQtyValue, 10);
     if (isNaN(numericQty) || numericQty <= 0) {
@@ -249,6 +276,7 @@ export const ShortageDetailsScreen: React.FC = () => {
       numericCurrentQty = parsed;
     }
 
+    isSavingEditRef.current = true;
     try {
       setIsSavingEdit(true);
       const patchPayload: {
@@ -265,13 +293,20 @@ export const ShortageDetailsScreen: React.FC = () => {
         patchPayload.currentQuantity = numericCurrentQty;
       }
       const res = await shortageService.patchShortageItem(item.id, patchPayload);
-      setItem(res.shortageItem);
-      setShowEditQtyModal(false);
+      if (isMountedRef.current) {
+        setItem(res.shortageItem);
+        setShowEditQtyModal(false);
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update quantity';
-      Alert.alert('Error', msg);
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to update quantity';
+        Alert.alert('Error', msg);
+      }
     } finally {
-      setIsSavingEdit(false);
+      isSavingEditRef.current = false;
+      if (isMountedRef.current) {
+        setIsSavingEdit(false);
+      }
     }
   };
 
@@ -663,7 +698,7 @@ export const ShortageDetailsScreen: React.FC = () => {
           {/* Edit Quantity Button */}
           <TouchableOpacity
             style={styles.editQtyActionBtn}
-            onPress={() => setShowEditQtyModal(true)}
+            onPress={openEditQtyModal}
             activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel="Edit Quantity"
@@ -680,11 +715,15 @@ export const ShortageDetailsScreen: React.FC = () => {
         visible={showRemoveModal}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowRemoveModal(false)}
+        onRequestClose={() => {
+          if (!isRemoving) setShowRemoveModal(false);
+        }}
       >
         <Pressable
           style={styles.modalOverlay}
-          onPress={() => setShowRemoveModal(false)}
+          onPress={() => {
+            if (!isRemoving) setShowRemoveModal(false);
+          }}
         >
           <Pressable style={styles.modalContent} onPress={(e) => e.stopPropagation()}>
             <View style={styles.removeIconCircle}>
@@ -730,17 +769,24 @@ export const ShortageDetailsScreen: React.FC = () => {
         visible={showEditQtyModal}
         transparent
         animationType="slide"
-        onRequestClose={() => setShowEditQtyModal(false)}
+        onRequestClose={() => {
+          if (!isSavingEdit) setShowEditQtyModal(false);
+        }}
       >
         <Pressable
           style={styles.modalOverlay}
-          onPress={() => setShowEditQtyModal(false)}
+          onPress={() => {
+            if (!isSavingEdit) setShowEditQtyModal(false);
+          }}
         >
           <Pressable style={styles.modalContent} onPress={(e) => e.stopPropagation()}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Edit Quantity & Note</Text>
               <TouchableOpacity
-                onPress={() => setShowEditQtyModal(false)}
+                onPress={() => {
+                  if (!isSavingEdit) setShowEditQtyModal(false);
+                }}
+                disabled={isSavingEdit}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
                 <Icon name="close" size={22} color="#64748B" />
@@ -761,7 +807,12 @@ export const ShortageDetailsScreen: React.FC = () => {
               />
               <View style={styles.unitBadge}>
                 <Text style={styles.editQtyUnitText}>
-                  {formatShortageUnit(parseInt(editCurrentQtyValue, 10) || 1, editUnitValue)}
+                  {formatShortageUnit(
+                    Number.isNaN(parseInt(editCurrentQtyValue, 10))
+                      ? 0
+                      : parseInt(editCurrentQtyValue, 10),
+                    editUnitValue,
+                  )}
                 </Text>
               </View>
             </View>
