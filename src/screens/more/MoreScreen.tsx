@@ -115,6 +115,14 @@ export const MoreScreen: React.FC = () => {
               onPress={() => navigation.navigate('CommercialDetails')}
             />
             <ListItem
+              title="Scan Purchase Invoice (AI)"
+              subtitle="Extract distributor bill & update batches after review"
+              avatarIcon="document-text"
+              avatarColor="blue"
+              onPress={() => navigation.navigate('PurchaseInvoice')}
+              testID="more-menu-purchase-invoice"
+            />
+            <ListItem
               title="Medicine Deals"
               subtitle="Agreed MRP, schemes, discounts & delivery status"
               avatarIcon="pricetag"

@@ -243,6 +243,16 @@ function isValidIngredientItem(value: unknown): value is AiIngredientItem {
   if (!isNullableString(value.strengthText)) return false;
   if (value.amount !== null && !isPositiveFiniteNumber(value.amount)) return false;
   if (!isNullableString(value.unit)) return false;
+  if (
+    value.perAmount !== undefined &&
+    value.perAmount !== null &&
+    !isPositiveFiniteNumber(value.perAmount)
+  ) {
+    return false;
+  }
+  if (value.perUnit !== undefined && !isNullableString(value.perUnit)) {
+    return false;
+  }
   if (typeof value.isEquivalentExpression !== 'boolean') return false;
   if (
     value.sourceImageIndex !== null &&

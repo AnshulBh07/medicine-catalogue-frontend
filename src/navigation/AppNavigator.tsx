@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useAuth } from '../features/auth';
 import { BatchesScreen } from '../screens/batches/BatchesScreen';
 import { CommercialDetailsScreen } from '../screens/commercial-details/CommercialDetailsScreen';
+import { PurchaseInvoiceScreen } from '../screens/purchase-invoices/PurchaseInvoiceScreen';
 import { CompositionSaltsScreen } from '../screens/compositions/CompositionSaltsScreen';
 import { CompositionsScreen } from '../screens/compositions/CompositionsScreen';
 import { ManufacturersScreen } from '../screens/manufacturers/ManufacturersScreen';
@@ -97,6 +98,7 @@ export const AppNavigator: React.FC = () => {
           <Stack.Screen name="AddUser" component={AddUserScreen} />
           <Stack.Screen name="EditUser" component={EditUserScreen} />
           <Stack.Screen name="CommercialDetails" component={CommercialDetailsScreen} />
+          <Stack.Screen name="PurchaseInvoice" component={PurchaseInvoiceScreen} />
           <Stack.Screen name="AttendanceDashboard" component={AttendanceDashboardScreen} />
           <Stack.Screen name="AttendanceCalendar" component={AttendanceCalendarScreen} />
           <Stack.Screen name="EditAttendance" component={EditAttendanceScreen} />

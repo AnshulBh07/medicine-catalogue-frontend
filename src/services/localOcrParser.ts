@@ -659,12 +659,26 @@ export function extractDatesFromLines(
   const validationErrors: OcrValidationError[] = [];
 
   const mfgPattern =
-    /\b(?:mfd\.?|mfg\.?\s*(?:dt\.?|date)?|date\s+of\s+mfg\.?|manufactured\s+on|dom)\s*[:.-]?\s*([A-Za-z0-9OoIl|]+(?:[\s.,/-]+[A-Za-z0-9OoIl|]+){1,2})/i;
+    /\b(?:(?:mfd\b(?:\s+(?:dt\.?|date))?|mfg\b(?:\s+(?:dt\.?|date))?|date\s+of\s+mfg\.?|manufactured\s+on|dom)(?!\s*(?:dt\.?|date)\b)(?:\s*[:.-]\s*|\s+)|(?:mfd|mfg)\.(?:\s*(?:dt\.?|date))?(?!\s*(?:dt\.?|date)\b)\s*[:.-]?\s*)([A-Za-z0-9OoIl|]+(?:[\s.,/-]+[A-Za-z0-9OoIl|]+){1,2})/i;
   const expPattern =
-    /\b(?:exp\.?\s*(?:dt\.?|date)?|expiry\s*(?:dt\.?|date)?|use\s+before|best\s+before|doe)\s*[:.-]?\s*([A-Za-z0-9OoIl|]+(?:[\s.,/-]+[A-Za-z0-9OoIl|]+){1,2})/i;
+    /\b(?:(?:expiry(?:\s+(?:dt\.?|date))?|exp\b(?:\s+(?:dt\.?|date))?|use\s+before|best\s+before|doe)(?!\s*(?:dt\.?|date)\b)(?:\s*[:.-]\s*|\s+)|exp\.(?:\s*(?:dt\.?|date))?(?!\s*(?:dt\.?|date)\b)\s*[:.-]?\s*)([A-Za-z0-9OoIl|]+(?:[\s.,/-]+[A-Za-z0-9OoIl|]+){1,2})/i;
 
   const mfgLabelOnly = /^(?:mfd\.?|mfg\.?\s*(?:dt\.?|date)?|date\s+of\s+mfg\.?|dom)\s*[:.-]?$/i;
-  const expLabelOnly = /^(?:exp\.?\s*(?:dt\.?|date)?|expiry\s*(?:dt\.?|date)?|use\s+before|best\s+before|doe)\s*[:.-]?$/i;
+  const expLabelOnly =
+    /^(?:expiry(?:\s+(?:dt\.?|date))?|exp\.(?:\s*(?:dt\.?|date))?|exp(?:\s+(?:dt\.?|date))?|use\s+before|best\s+before|doe)\s*[:.-]?$/i;
+
+  const isDateOrFieldLabel = (value: string): boolean => {
+    const cleaned = value.trim().replace(/^[,;:.-]+|[,;:.-]+$/g, '').trim();
+    if (!cleaned) return true;
+    return (
+      expLabelOnly.test(cleaned) ||
+      mfgLabelOnly.test(cleaned) ||
+      /^(?:dt\.?|date)$/i.test(cleaned) ||
+      /^(?:batch|b\.?\s*no|lot|m\.?\s*r\.?\s*p\.?|max(?:imum)?\.?\s*retail\s*price|mfg|mfd|exp|expiry|use\s+before|best\s+before)\b/i.test(
+        cleaned,
+      )
+    );
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -681,11 +695,19 @@ export function extractDatesFromLines(
       const match = line.normalized.match(mfgPattern);
       if (match && match[1]) {
         // Stop before inline EXP label if present
-        fragment = match[1].split(/\b(?:exp|expiry|mrp|batch|b\.?no)\b/i)[0].trim();
-        matchedText = match[0].trim();
+        const candidate = match[1]
+          .split(/\b(?:expiry|exp\.?|mrp|max(?:imum)?\.?\s*retail\s*price|batch|b\.?no)\b/i)[0]
+          .trim();
+        if (candidate && !isDateOrFieldLabel(candidate)) {
+          fragment = candidate;
+          matchedText = match[0].trim();
+        }
       } else if (mfgLabelOnly.test(line.normalized) && i + 1 < lines.length) {
-        fragment = lines[i + 1].normalized;
-        matchedText = `${line.raw} ${lines[i + 1].raw}`;
+        const nextCandidate = lines[i + 1].normalized.trim();
+        if (nextCandidate && !isDateOrFieldLabel(nextCandidate)) {
+          fragment = nextCandidate;
+          matchedText = `${line.raw} ${lines[i + 1].raw}`;
+        }
       }
 
       if (fragment) {
@@ -714,11 +736,19 @@ export function extractDatesFromLines(
       let matchedText = line.raw;
       const match = line.normalized.match(expPattern);
       if (match && match[1]) {
-        fragment = match[1].split(/\b(?:mfg|mfd|mrp|batch|b\.?no)\b/i)[0].trim();
-        matchedText = match[0].trim();
+        const candidate = match[1]
+          .split(/\b(?:mfg|mfd|expiry|exp\.?|mrp|max(?:imum)?\.?\s*retail\s*price|batch|b\.?no)\b/i)[0]
+          .trim();
+        if (candidate && !isDateOrFieldLabel(candidate)) {
+          fragment = candidate;
+          matchedText = match[0].trim();
+        }
       } else if (expLabelOnly.test(line.normalized) && i + 1 < lines.length) {
-        fragment = lines[i + 1].normalized;
-        matchedText = `${line.raw} ${lines[i + 1].raw}`;
+        const nextCandidate = lines[i + 1].normalized.trim();
+        if (nextCandidate && !isDateOrFieldLabel(nextCandidate)) {
+          fragment = nextCandidate;
+          matchedText = `${line.raw} ${lines[i + 1].raw}`;
+        }
       }
 
       if (fragment) {

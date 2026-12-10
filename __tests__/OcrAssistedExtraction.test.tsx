@@ -3,6 +3,8 @@ import { Platform } from 'react-native';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
 import TextRecognition, { type TextRecognitionResult } from '@react-native-ml-kit/text-recognition';
 import * as ImagePicker from 'expo-image-picker';
+import easConfig from '../eas.json';
+import { isAiOcrEnabled } from '../src/config/env';
 import { AddMedicineScreen } from '../src/screens/medicines/AddMedicineScreen';
 import { storage } from '../src/lib/storage';
 import { apiClient, ApiError } from '../src/services/api-client';
@@ -691,5 +693,276 @@ describe('Phase B: Mobile Gemini-Assisted Extraction & Local ML Kit Fallback', (
       expect.any(Object),
     );
     expect(fetchSpy).toHaveBeenCalled();
+  });
+
+  it('enables EXPO_PUBLIC_AI_OCR_ENABLED in EAS preview and production profiles while preserving existing env config', () => {
+    const previewEnv = easConfig.build.preview.env as Record<string, string | undefined>;
+    const productionEnv = easConfig.build.production.env as Record<string, string | undefined>;
+
+    expect(previewEnv.NODE_ENV).toBe('production');
+    expect(previewEnv.EXPO_PUBLIC_API_BASE_URL).toBe('http://80.225.240.51/api/v1');
+    expect(previewEnv.EXPO_PUBLIC_AI_OCR_ENABLED).toBe('true');
+
+    expect(productionEnv.NODE_ENV).toBe('production');
+    expect(productionEnv.EXPO_PUBLIC_API_BASE_URL).toBe('http://80.225.240.51/api/v1');
+    expect(productionEnv.EXPO_PUBLIC_AI_OCR_ENABLED).toBe('true');
+
+    process.env.EXPO_PUBLIC_AI_OCR_ENABLED = previewEnv.EXPO_PUBLIC_AI_OCR_ENABLED;
+    expect(isAiOcrEnabled()).toBe(true);
+
+    process.env.EXPO_PUBLIC_AI_OCR_ENABLED = productionEnv.EXPO_PUBLIC_AI_OCR_ENABLED;
+    expect(isAiOcrEnabled()).toBe(true);
+
+    delete process.env.EXPO_PUBLIC_AI_OCR_ENABLED;
+    expect(isAiOcrEnabled()).toBe(false);
+  });
+
+  it('hides consent toggle and stays local-only when EXPO_PUBLIC_AI_OCR_ENABLED is disabled', async () => {
+    delete process.env.EXPO_PUBLIC_AI_OCR_ENABLED;
+    await storage.clearMedicineDraft();
+
+    jest.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+      if (path === '/manufacturers') return Promise.resolve({ manufacturers: [] });
+      if (path === '/salts') return Promise.resolve({ salts: [] });
+      if (path === '/mrs') return Promise.resolve({ mrs: [] });
+      return Promise.resolve({});
+    });
+
+    (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValueOnce({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///app/cache/ImagePicker/dolo.jpg',
+          mimeType: 'image/jpeg',
+          fileName: 'dolo.jpg',
+        },
+      ],
+    });
+    mockRecognize.mockResolvedValueOnce({
+      text: 'DOLO-650\nParacetamol IP 650 mg\n15 Tablets\nB.No: G24019\nMFG: 01/2026\nExpiry Date: 12/2027\nMRP Rs. 34.15',
+      blocks: [
+        {
+          text: 'DOLO-650\nParacetamol IP 650 mg\n15 Tablets\nB.No: G24019\nMFG: 01/2026\nExpiry Date: 12/2027\nMRP Rs. 34.15',
+          frame: { left: 10, top: 10, width: 200, height: 120 },
+          recognizedLanguages: [{ languageCode: 'en' }],
+          lines: [
+            { text: 'DOLO-650', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+            { text: 'Paracetamol IP 650 mg', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+            { text: '15 Tablets', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+            { text: 'Expiry Date: 12/2027', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+          ],
+        },
+      ],
+    });
+
+    const postSpy = jest.spyOn(apiClient, 'post');
+
+    const { getByTestId, queryByTestId } = await render(<AddMedicineScreen />);
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-scan-medicine'));
+    });
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-capture-camera'));
+    });
+    expect(queryByTestId('toggle-ai-ocr-consent')).toBeNull();
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-process-photos'));
+    });
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'OcrReview',
+        expect.objectContaining({ sessionId: expect.any(String) }),
+      );
+    });
+
+    const sessionId = mockNavigate.mock.calls.find((c) => c[0] === 'OcrReview')?.[1]?.sessionId as string;
+    const session = getOcrReviewSession(sessionId);
+    expect(session?.execution.source).toBe('ON_DEVICE_OCR');
+    expect(session?.execution.fallbackReason).toBe('AI_DISABLED');
+    expect(session?.execution.localParsed.expiryDate?.value.normalized).toBe('2027-12');
+    expect(session?.execution.localParsed.validationErrors).toEqual([]);
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it('shows consent toggle in EAS preview profile and skips Gemini when user does not grant consent', async () => {
+    process.env.EXPO_PUBLIC_AI_OCR_ENABLED = easConfig.build.preview.env.EXPO_PUBLIC_AI_OCR_ENABLED;
+    await storage.clearMedicineDraft();
+
+    jest.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+      if (path === '/manufacturers') return Promise.resolve({ manufacturers: [] });
+      if (path === '/salts') return Promise.resolve({ salts: [] });
+      if (path === '/mrs') return Promise.resolve({ mrs: [] });
+      return Promise.resolve({});
+    });
+
+    (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValueOnce({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///app/cache/ImagePicker/dolo.jpg',
+          mimeType: 'image/jpeg',
+          fileName: 'dolo.jpg',
+        },
+      ],
+    });
+    mockRecognize.mockResolvedValueOnce({
+      text: 'DOLO-650\nParacetamol IP 650 mg\nExpiry Date: 12/2027',
+      blocks: [
+        {
+          text: 'DOLO-650\nParacetamol IP 650 mg\nExpiry Date: 12/2027',
+          frame: { left: 10, top: 10, width: 200, height: 120 },
+          recognizedLanguages: [{ languageCode: 'en' }],
+          lines: [
+            { text: 'DOLO-650', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+            { text: 'Paracetamol IP 650 mg', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+            { text: '15 Tablets', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+            { text: 'Expiry Date: 12/2027', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+          ],
+        },
+      ],
+    });
+
+    const postSpy = jest.spyOn(apiClient, 'post');
+
+    const { getByTestId } = await render(<AddMedicineScreen />);
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-scan-medicine'));
+    });
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-capture-camera'));
+    });
+
+    const consentToggle = getByTestId('toggle-ai-ocr-consent');
+    expect(consentToggle.props.accessibilityState.checked).toBe(false);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('btn-process-photos'));
+    });
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'OcrReview',
+        expect.objectContaining({ sessionId: expect.any(String) }),
+      );
+    });
+
+    const sessionId = mockNavigate.mock.calls.find((c) => c[0] === 'OcrReview')?.[1]?.sessionId as string;
+    const session = getOcrReviewSession(sessionId);
+    expect(session?.execution.source).toBe('ON_DEVICE_OCR');
+    expect(session?.execution.fallbackReason).toBe('CONSENT_NOT_GRANTED');
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it('reaches ocrAssistedClient and sends an authenticated POST /ocr/extract-assisted request when enabled in EAS production profile and consented', async () => {
+    process.env.EXPO_PUBLIC_AI_OCR_ENABLED = easConfig.build.production.env.EXPO_PUBLIC_AI_OCR_ENABLED;
+    await storage.clearMedicineDraft();
+
+    jest.spyOn(apiClient, 'get').mockImplementation((path: string) => {
+      if (path === '/manufacturers') return Promise.resolve({ manufacturers: [] });
+      if (path === '/salts') return Promise.resolve({ salts: [] });
+      if (path === '/mrs') return Promise.resolve({ mrs: [] });
+      return Promise.resolve({});
+    });
+
+    const validJwt = `header.${Buffer.from(JSON.stringify({ sub: 'admin-1', role: 'ADMIN', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64')}.sig`;
+    apiClient.setToken(validJwt);
+
+    (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValueOnce({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///app/cache/ImagePicker/dolo.jpg',
+          mimeType: 'image/jpeg',
+          fileName: 'dolo.jpg',
+        },
+      ],
+    });
+    mockRecognize.mockResolvedValueOnce({
+      text: 'DOLO-650\nParacetamol IP 650 mg\n15 Tablets\nB.No: G24019\nMFG: 01/2026\nExpiry Date: 12/2027\nMRP Rs. 34.15',
+      blocks: [
+        {
+          text: 'DOLO-650\nParacetamol IP 650 mg\n15 Tablets\nB.No: G24019\nMFG: 01/2026\nExpiry Date: 12/2027\nMRP Rs. 34.15',
+          frame: { left: 10, top: 10, width: 200, height: 120 },
+          recognizedLanguages: [{ languageCode: 'en' }],
+          lines: [
+            { text: 'DOLO-650', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+            { text: 'Paracetamol IP 650 mg', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+            { text: '15 Tablets', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+            { text: 'Expiry Date: 12/2027', elements: [], recognizedLanguages: [{ languageCode: 'en' }] },
+          ],
+        },
+      ],
+    });
+
+    const validAiResponse = buildValidAiResponse();
+    const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('file://')) {
+        return Promise.resolve({
+          ok: true,
+          arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer,
+        } as unknown as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: (name: string) => (name.toLowerCase() === 'content-type' ? 'application/json' : null) },
+        json: async () => validAiResponse,
+      } as unknown as Response);
+    });
+
+    try {
+      const { getByTestId } = await render(<AddMedicineScreen />);
+      await act(async () => {
+        fireEvent.press(getByTestId('btn-scan-medicine'));
+      });
+      await act(async () => {
+        fireEvent.press(getByTestId('btn-capture-camera'));
+      });
+      const consentedToggle = getByTestId('toggle-ai-ocr-consent');
+      expect(consentedToggle.props.accessibilityState.checked).toBe(false);
+      await act(async () => {
+        fireEvent.press(consentedToggle);
+      });
+      await act(async () => {
+        fireEvent.press(getByTestId('btn-process-photos'));
+      });
+
+      await waitFor(() => {
+        expect(mockNavigate).toHaveBeenCalledWith(
+          'OcrReview',
+          expect.objectContaining({ sessionId: expect.any(String) }),
+        );
+      });
+
+      const apiCalls = fetchSpy.mock.calls.filter(([url]) => String(url).endsWith('/ocr/extract-assisted'));
+      expect(apiCalls).toHaveLength(1);
+      const [, requestInit] = apiCalls[0];
+      expect(requestInit?.method).toBe('POST');
+      const headers = requestInit?.headers as Record<string, string>;
+      expect(headers.Authorization).toBe(`Bearer ${validJwt}`);
+      expect(headers['Content-Type']).toBe('application/json');
+      const parsedBody = JSON.parse(String(requestInit?.body)) as {
+        consentGranted: boolean;
+        images: Array<{ base64: string; mimeType: string }>;
+        localOcrText?: string;
+      };
+      expect(parsedBody.consentGranted).toBe(true);
+      expect(parsedBody.images).toHaveLength(1);
+      expect(parsedBody.images[0].mimeType).toBe('image/jpeg');
+      expect(parsedBody.images[0].base64.length).toBeGreaterThan(0);
+      expect(parsedBody.localOcrText).toContain('DOLO-650');
+
+      const sessionId = mockNavigate.mock.calls.find((c) => c[0] === 'OcrReview')?.[1]?.sessionId as string;
+      const session = getOcrReviewSession(sessionId);
+      expect(session?.execution.source).toBe('AI_ASSISTED');
+      expect(session?.execution.fallbackUsed).toBe(false);
+      expect(session?.execution.reconciled.aiStatus).toBe('AVAILABLE');
+      expect(session?.execution.reconciled.fields.medicineName.value).toBe('Dolo-650 Tablets');
+    } finally {
+      apiClient.setToken(null);
+      fetchSpy.mockRestore();
+    }
   });
 });

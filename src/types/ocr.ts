@@ -407,6 +407,8 @@ export interface CatalogueMatchEnvelope {
 
 export type AiFieldCertainty = 'CLEAR' | 'UNCERTAIN' | 'UNREADABLE' | 'NOT_VISIBLE';
 
+export type AiFieldStatus = 'FOUND' | 'NOT_FOUND' | 'UNREADABLE' | 'AMBIGUOUS' | 'CONFLICT';
+
 export type AiExtractionFieldName =
   | 'medicineName'
   | 'compositionText'
@@ -423,10 +425,12 @@ export type AiExtractionFieldName =
 
 export interface AiExtractedField<T> {
   value: T | null;
+  status?: AiFieldStatus;
   supportingText: string | null;
   sourceImageIndex: number | null;
   certainty: AiFieldCertainty;
   ambiguityNote: string | null;
+  unavailableReason?: string | null;
 }
 
 export interface AiStrengthComponent {
@@ -464,8 +468,60 @@ export interface AiIngredientItem {
   strengthText: string | null;
   amount: number | null;
   unit: string | null;
+  perAmount?: number | null;
+  perUnit?: string | null;
   isEquivalentExpression: boolean;
   sourceImageIndex: number | null;
+}
+
+export type IngredientResolutionStatus =
+  | 'RESOLVED_EXACT'
+  | 'RESOLVED_SYNONYM'
+  | 'AMBIGUOUS'
+  | 'UNRESOLVED'
+  | 'MISSING_STRENGTH';
+
+export interface ResolvedSaltCandidate {
+  saltId: string;
+  saltName: string;
+  matchType: 'EXACT' | 'VERIFIED_SPELLING' | 'EXPLICIT_EQUIVALENT';
+}
+
+export interface ResolvedCompositionIngredient {
+  printedName: string;
+  rawText: string;
+  activeExpressionName: string;
+  amount: number | null;
+  unit: CompositionSaltUnit | null;
+  rawUnit: string | null;
+  strengthText: string | null;
+  perAmount: number | null;
+  perUnit: string | null;
+  isEquivalentExpression: boolean;
+  sourceImageIndex: number | null;
+  evidence: string;
+  resolutionStatus: IngredientResolutionStatus;
+  resolvedSaltId: string | null;
+  resolvedSaltName: string | null;
+  candidates: ResolvedSaltCandidate[];
+  reason: string | null;
+}
+
+export interface ResolvedCompositionProposal {
+  ingredients: ResolvedCompositionIngredient[];
+  matchedComposition: {
+    id: string;
+    displayText: string;
+  } | null;
+  canonicalDisplayText: string | null;
+  canonicalKey: string | null;
+  allSaltsResolved: boolean;
+  allStrengthsPresent: boolean;
+  unresolvedCount: number;
+  ambiguousCount: number;
+  missingStrengthCount: number;
+  requiresManualResolution: boolean;
+  catalogueLookupPerformed: boolean;
 }
 
 export interface AiDeterministicValidationIssue {
@@ -518,6 +574,7 @@ export interface AssistedOcrApiResponse {
   durationMs: number;
   attempts: number;
   extracted: AiExtractedMedicineData;
+  resolvedComposition?: ResolvedCompositionProposal | null;
   validationErrors: AiDeterministicValidationIssue[];
   ambiguities: AiAmbiguity[];
   conflicts: AiConflict[];
@@ -685,6 +742,8 @@ export interface ReconciledOcrResult {
   fields: ReconciledOcrFields;
   /** Structured active ingredients preserved without silently discarding missing entries. */
   ingredients: readonly AiIngredientItem[];
+  /** Backend read-only canonical salt & composition resolution proposal, when available. */
+  resolvedComposition?: ResolvedCompositionProposal | null;
   conflicts: ReconciledConflictRecord[];
   criticalConflictFields: ReconciledFieldName[];
   ambiguityReasons: string[];
@@ -786,6 +845,7 @@ export interface ConfirmedOcrReviewResult {
   originalExecution: AssistedOcrExecutionResult;
   fields: OcrReviewedFields;
   ingredients: readonly AiIngredientItem[];
+  resolvedComposition?: ResolvedCompositionProposal | null;
   manuallyEditedFields: ReconciledFieldName[];
   resolvedConflictFields: ReconciledFieldName[];
   selectedCatalogueCandidate: CatalogueMatchCandidate | null;

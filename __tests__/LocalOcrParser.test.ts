@@ -1031,5 +1031,114 @@ describe('Local Deterministic Pharmacy OCR Parser (Phase 2)', () => {
         expect.arrayContaining([expect.objectContaining({ field: 'medicineName' })]),
       );
     });
+
+    it('25. matches Exp, Exp., Expiry, and Expiry Date labels without treating labels as date values and preserves unreadable date validation', () => {
+      // Valid expiry date values across Exp, Exp., Expiry, and Expiry Date label variations
+      const validCases: Array<{
+        lines: string[];
+        expectedNormalized: string;
+        expectedPrecision: 'MONTH_YEAR' | 'FULL_DATE';
+      }> = [
+        { lines: ['TestMed 500 mg Tablet', 'Expiry: 12/2027'], expectedNormalized: '2027-12', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Expiry 08/2028'], expectedNormalized: '2028-08', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Expiry', '09/2027'], expectedNormalized: '2027-09', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Expiry Date: 06/2028'], expectedNormalized: '2028-06', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Expiry Date 15/08/2028'], expectedNormalized: '2028-08-15', expectedPrecision: 'FULL_DATE' },
+        { lines: ['TestMed 500 mg Tablet', 'Expiry Date: Dec 2027'], expectedNormalized: '2027-12', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Expiry Date', '06/2028'], expectedNormalized: '2028-06', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Exp 11/2027'], expectedNormalized: '2027-11', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Exp: 02/2028'], expectedNormalized: '2028-02', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Exp. 07/2027'], expectedNormalized: '2027-07', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Exp.: 07/2027'], expectedNormalized: '2027-07', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Exp.07/2027'], expectedNormalized: '2027-07', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Exp. Date: Jul 2027'], expectedNormalized: '2027-07', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Exp.Date: 07/2027'], expectedNormalized: '2027-07', expectedPrecision: 'MONTH_YEAR' },
+        { lines: ['TestMed 500 mg Tablet', 'Exp.', '07/2027'], expectedNormalized: '2027-07', expectedPrecision: 'MONTH_YEAR' },
+      ];
+
+      for (const tc of validCases) {
+        const parsed = parseLocalOcrResult(
+          makeRecognitionResult([makeImageResult(tc.lines)]),
+        );
+        expect(parsed.expiryDate?.value.normalized).toBe(tc.expectedNormalized);
+        expect(parsed.expiryDate?.value.precision).toBe(tc.expectedPrecision);
+        expect(parsed.validationErrors).toEqual([]);
+      }
+
+      // Date labels without a date value (and words starting with "Exp") must NEVER be parsed as date values
+      const labelOnlyCases: string[][] = [
+        ['TestMed 500 mg Tablet', 'Expiry Date'],
+        ['TestMed 500 mg Tablet', 'Expiry Date:'],
+        ['TestMed 500 mg Tablet', 'Expiry'],
+        ['TestMed 500 mg Tablet', 'Exp. Date'],
+        ['TestMed 500 mg Tablet', 'Batch No., Mfg. Date, Expiry Date &'],
+        ['TestMed 500 mg Tablet', 'Expiry Date', 'Max. Retail Price ₹ 120.00'],
+        ['TestMed 500 mg Tablet', 'Expiry Date', 'Mfg. Date: 01/2026'],
+        ['TestMed 500 mg Tablet', 'Excipients q.s.', 'Expectorant 100 ml'],
+      ];
+
+      for (const lines of labelOnlyCases) {
+        const parsed = parseLocalOcrResult(
+          makeRecognitionResult([makeImageResult(lines)]),
+        );
+        expect(parsed.expiryDate).toBeNull();
+        expect(parsed.validationErrors).toEqual([]);
+      }
+
+      // Unreadable / invalid expiry values must remain null and still emit validation errors
+      const unreadableInline = parseLocalOcrResult(
+        makeRecognitionResult([makeImageResult(['TestMed 500 mg Tablet', 'Expiry Date: XX/2028'])]),
+      );
+      expect(unreadableInline.expiryDate).toBeNull();
+      expect(unreadableInline.validationErrors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            field: 'expiryDate',
+            code: 'UNRECOGNIZED_DATE_FORMAT',
+            message: 'Unable to parse date value "XX/2028"',
+          }),
+        ]),
+      );
+
+      const unreadableNextLine = parseLocalOcrResult(
+        makeRecognitionResult([makeImageResult(['TestMed 500 mg Tablet', 'Expiry Date', '??/2028'])]),
+      );
+      expect(unreadableNextLine.expiryDate).toBeNull();
+      expect(unreadableNextLine.validationErrors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            field: 'expiryDate',
+            code: 'UNRECOGNIZED_DATE_FORMAT',
+            message: 'Unable to parse date value "??/2028"',
+          }),
+        ]),
+      );
+
+      const invalidMonth = parseLocalOcrResult(
+        makeRecognitionResult([makeImageResult(['TestMed 500 mg Tablet', 'Expiry Date: 13/2028'])]),
+      );
+      expect(invalidMonth.expiryDate).toBeNull();
+      expect(invalidMonth.validationErrors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            field: 'expiryDate',
+            code: 'INVALID_CALENDAR_DATE',
+          }),
+        ]),
+      );
+
+      const unreadableExpDot = parseLocalOcrResult(
+        makeRecognitionResult([makeImageResult(['TestMed 500 mg Tablet', 'Exp. AB CD'])]),
+      );
+      expect(unreadableExpDot.expiryDate).toBeNull();
+      expect(unreadableExpDot.validationErrors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            field: 'expiryDate',
+            code: 'UNRECOGNIZED_DATE_FORMAT',
+          }),
+        ]),
+      );
+    });
   });
 });

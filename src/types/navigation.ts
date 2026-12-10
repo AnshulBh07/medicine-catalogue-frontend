@@ -35,6 +35,7 @@ export type RootStackParamList = {
   AddUser: undefined;
   EditUser: { id: string };
   CommercialDetails: undefined;
+  PurchaseInvoice: undefined;
   AttendanceDashboard: undefined;
   AttendanceCalendar: { userId?: string; year?: number; month?: number } | undefined;
   EditAttendance: {

@@ -1168,29 +1168,71 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
                   Strength
                 </Text>
               </View>
-              {formattedIngredients.map((row, idx) => (
-                <View
-                  key={row.key}
-                  style={[
-                    styles.ingredientTableRow,
-                    idx === formattedIngredients.length - 1 && styles.ingredientTableRowLast,
-                  ]}
-                  testID={`review-ingredient-row-${idx}`}
-                >
-                  <Text style={[styles.ingredientCellText, styles.ingredientColName]}>
-                    {row.ingredientLabel}
-                  </Text>
-                  <Text
+              {formattedIngredients.map((row, idx) => {
+                const resolvedIng = reconciled.resolvedComposition?.ingredients[idx];
+                const resolutionBadgeLabel =
+                  resolvedIng?.resolutionStatus === 'RESOLVED_EXACT' ||
+                  resolvedIng?.resolutionStatus === 'RESOLVED_SYNONYM'
+                    ? `Salt: ${resolvedIng.resolvedSaltName}`
+                    : resolvedIng?.resolutionStatus === 'AMBIGUOUS'
+                      ? 'Ambiguous salt — select manually'
+                      : resolvedIng?.resolutionStatus === 'MISSING_STRENGTH'
+                        ? 'Strength missing — enter manually'
+                        : resolvedIng?.resolutionStatus === 'UNRESOLVED'
+                          ? 'Unresolved salt — verify in form'
+                          : null;
+                return (
+                  <View
+                    key={row.key}
                     style={[
-                      styles.ingredientStrengthText,
-                      styles.ingredientColStrength,
-                      row.hasMissingStrength && styles.ingredientMissingStrength,
+                      styles.ingredientTableRow,
+                      idx === formattedIngredients.length - 1 && styles.ingredientTableRowLast,
                     ]}
+                    testID={`review-ingredient-row-${idx}`}
                   >
-                    {row.strengthLabel || 'Not printed'}
-                  </Text>
-                </View>
-              ))}
+                    <View style={styles.ingredientColName}>
+                      <Text style={styles.ingredientCellText}>
+                        {row.ingredientLabel}
+                      </Text>
+                      {resolutionBadgeLabel ? (
+                        <Text
+                          style={[
+                            styles.ingredientCountFooter,
+                            {
+                              color:
+                                resolvedIng?.resolutionStatus === 'RESOLVED_EXACT' ||
+                                resolvedIng?.resolutionStatus === 'RESOLVED_SYNONYM'
+                                  ? colors.successDark
+                                  : colors.warningDark,
+                              marginTop: 2,
+                            },
+                          ]}
+                          testID={`review-ingredient-resolution-${idx}`}
+                        >
+                          {resolutionBadgeLabel}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text
+                      style={[
+                        styles.ingredientStrengthText,
+                        styles.ingredientColStrength,
+                        row.hasMissingStrength && styles.ingredientMissingStrength,
+                      ]}
+                    >
+                      {row.strengthLabel || 'Not printed'}
+                    </Text>
+                  </View>
+                );
+              })}
+              {reconciled.resolvedComposition?.matchedComposition ? (
+                <Text
+                  style={[styles.ingredientCountFooter, { color: colors.successDark, marginTop: 4 }]}
+                  testID="review-matched-composition-banner"
+                >
+                  Matches existing composition: {reconciled.resolvedComposition.matchedComposition.displayText}
+                </Text>
+              ) : null}
               <Text style={styles.ingredientCountFooter} testID="review-ingredient-count">
                 {formattedIngredients.length}{' '}
                 {formattedIngredients.length === 1 ? 'ingredient' : 'ingredients'}

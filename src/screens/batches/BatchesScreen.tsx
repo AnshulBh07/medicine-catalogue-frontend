@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   AppScreen,
   Button,
@@ -37,7 +38,7 @@ import { parseStrictDecimal } from '../../utils/validation.utils';
 type BatchesRouteProp = RouteProp<RootStackParamList, 'Batches'>;
 
 export const BatchesScreen: React.FC = () => {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<BatchesRouteProp>();
   const { isAdmin } = useAuth();
 
@@ -308,6 +309,26 @@ export const BatchesScreen: React.FC = () => {
         subtitle: medicineName ? 'Batch History & Stock' : 'All Medicine Batches',
         showBack: true,
         onBack: () => navigation.goBack(),
+        rightAction: isAdmin ? (
+          <TouchableOpacity
+            onPress={() => navigation.navigate('PurchaseInvoice')}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: borderRadius.full,
+              backgroundColor: '#EFF6FF',
+            }}
+            testID="batches-scan-invoice-btn"
+          >
+            <Icon name="document-text" size={14} color={colors.primary} />
+            <Text style={{ fontSize: fontSizes.xs, fontWeight: fontWeights.semibold, color: colors.primary }}>
+              Scan Invoice
+            </Text>
+          </TouchableOpacity>
+        ) : undefined,
       }}
       scrollable={false}
     >

@@ -1137,6 +1137,7 @@ export function buildConfirmedOcrReviewResult(
     originalExecution: execution,
     fields: reviewedFields as OcrReviewedFields,
     ingredients: reconciled.ingredients,
+    resolvedComposition: reconciled.resolvedComposition ?? null,
     manuallyEditedFields,
     resolvedConflictFields,
     selectedCatalogueCandidate: draft.selectedCatalogueCandidate,
@@ -1392,7 +1393,33 @@ function buildSaltRowsFromConfirmedReview(
     });
   };
 
-  // 2. If structured AI ingredients exist and composition was not manually replaced
+  // 2. If backend-resolved canonical composition proposal exists and composition was not manually replaced,
+  //    prefer canonical Salt IDs and canonical names while preserving exact strengths & units without inventing missing values.
+  const resolvedIngredients = confirmed.resolvedComposition?.ingredients;
+  if (!compOverridden && resolvedIngredients && resolvedIngredients.length > 0) {
+    const rows: MappedMedicineFormSaltRow[] = resolvedIngredients
+      .filter((ing) => (ing.resolvedSaltName || ing.activeExpressionName || ing.printedName).trim().length > 0)
+      .map((ing, idx) => {
+        const matched =
+          (ing.resolvedSaltId
+            ? existingSalts.find((s) => s.id === ing.resolvedSaltId)
+            : undefined) ??
+          findMatchingSalt(ing.resolvedSaltName ?? ing.activeExpressionName, existingSalts);
+        return {
+          id: `ocr-salt-row-${idx + 1}`,
+          saltId: ing.resolvedSaltId ?? matched?.id ?? '',
+          name: ing.resolvedSaltName ?? matched?.name ?? ing.activeExpressionName.trim(),
+          amount: ing.amount !== null && Number.isFinite(ing.amount) ? String(ing.amount) : '',
+          unit: ing.unit ?? mapRawUnitStringToSaltUnit(ing.rawUnit),
+        };
+      });
+
+    if (rows.length > 0) {
+      return applyManualStrengthToRows(rows);
+    }
+  }
+
+  // 2b. Fallback: structured AI ingredients when resolvedComposition is absent
   if (!compOverridden && confirmed.ingredients.length > 0) {
     const rows: MappedMedicineFormSaltRow[] = confirmed.ingredients
       .filter((ing) => ing.name.trim().length > 0)

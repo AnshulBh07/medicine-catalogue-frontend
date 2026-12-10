@@ -1734,6 +1734,7 @@ export function reconcileOcrResults(
     aiUnavailableReason,
     fields,
     ingredients: aiIngredients,
+    resolvedComposition: aiResponse?.resolvedComposition ?? null,
     conflicts,
     criticalConflictFields,
     ambiguityReasons,

@@ -18,13 +18,15 @@
       },
       "env": {
         "NODE_ENV": "production",
-        "EXPO_PUBLIC_API_BASE_URL": "http://80.225.240.51/api/v1"
+        "EXPO_PUBLIC_API_BASE_URL": "http://80.225.240.51/api/v1",
+        "EXPO_PUBLIC_AI_OCR_ENABLED": "true"
       }
     },
     "production": {
       "env": {
         "NODE_ENV": "production",
-        "EXPO_PUBLIC_API_BASE_URL": "http://80.225.240.51/api/v1"
+        "EXPO_PUBLIC_API_BASE_URL": "http://80.225.240.51/api/v1",
+        "EXPO_PUBLIC_AI_OCR_ENABLED": "true"
       }
     }
   },

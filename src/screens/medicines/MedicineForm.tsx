@@ -74,6 +74,8 @@ import type {
   PublicSalt,
 } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
+import type { AcceptedMedicineResearchPatch } from '../../types/medicineResearch';
+import { MedicineResearchModal } from './MedicineResearchModal';
 import { MedicineScannerModal, type ScannedPhoto } from './MedicineScannerModal';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
@@ -228,6 +230,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
   // Feature 3: Medicine Photo Scanner State
   const [showScannerModal, setShowScannerModal] = useState(false);
+  const [showResearchModal, setShowResearchModal] = useState(false);
   const [scannedPhotos, setScannedPhotos] = useState<ScannedPhoto[]>([]);
   const [isScanningOcr, setIsScanningOcr] = useState(false);
   const [ocrRecognitionResult, setOcrRecognitionResult] =
@@ -1415,6 +1418,45 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     return unsubscribe;
   }, [navigation, ocrReviewSessionId, applyConfirmedReviewSession]);
 
+  const handleApplyAcceptedResearch = (patch: AcceptedMedicineResearchPatch) => {
+    const appliedLabels: string[] = [];
+    if (patch.shortDescription !== undefined) {
+      setShortDescription(patch.shortDescription);
+      appliedLabels.push('Short Description');
+    }
+    if (patch.uses !== undefined) {
+      setUses(patch.uses);
+      appliedLabels.push('Uses');
+    }
+    if (patch.recommendedAgeGroup !== undefined) {
+      setRecommendedAgeGroup(patch.recommendedAgeGroup);
+      appliedLabels.push('Age Group');
+    }
+    if (patch.directions !== undefined) {
+      setDirections(patch.directions);
+      appliedLabels.push('Directions');
+    }
+    if (patch.warnings !== undefined) {
+      setWarnings(patch.warnings);
+      appliedLabels.push('Warnings');
+    }
+    if (patch.storageInstructions !== undefined) {
+      setStorageInstructions(patch.storageInstructions);
+      appliedLabels.push('Storage Instructions');
+    }
+    if (patch.prescriptionRequired !== undefined) {
+      setPrescriptionRequired(patch.prescriptionRequired);
+      appliedLabels.push('Prescription Status');
+    }
+    if (appliedLabels.length > 0) {
+      markDirty();
+      setScanFeedback({
+        type: 'success',
+        message: `Applied reviewed medicine reference fields (${appliedLabels.join(', ')}). Save the form when ready.`,
+      });
+    }
+  };
+
   const handleReturnToOcrReview = () => {
     const sessionId = activeOcrSessionId ?? ocrReviewSessionId;
     if (!sessionId) return;
@@ -2353,6 +2395,51 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         {/* 4. Medical & Safety Information */}
         <SectionHeader title="4. Medical & Safety Information" />
         <Card style={[styles.card, { zIndex: openDropdown === 'ageGroup' ? 100 : 7 }]}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: spacing.sm,
+              borderRadius: borderRadius.md,
+              backgroundColor: '#EFF6FF',
+              borderWidth: 1,
+              borderColor: '#BFDBFE',
+              marginBottom: spacing.sm,
+              gap: spacing.sm,
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{
+                  fontSize: fontSizes.xs,
+                  fontWeight: fontWeights.semibold,
+                  color: '#1E40AF',
+                }}
+              >
+                Grounded Online Reference Lookup
+              </Text>
+              <Text style={{ fontSize: 11, color: '#3B82F6' }}>
+                Retrieve sourced uses, storage, precautions & warnings for pharmacist review.
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setShowResearchModal(true)}
+              disabled={!name.trim() || isSubmitting}
+              style={{
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: borderRadius.md,
+                backgroundColor: !name.trim() || isSubmitting ? '#94A3B8' : colors.primary,
+              }}
+              testID="btn-research-medicine-online"
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: fontSizes.xs, fontWeight: fontWeights.semibold }}>
+                Research Online
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           <FormField label="Therapeutic Uses / Indications" helperText="Conditions or symptoms treated">
             <TextInput
               placeholder="e.g. Pain relief, fever reduction, arthritis symptom management"
@@ -2813,6 +2900,37 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           testID="delete-medicine-dialog"
           confirmTestID="confirm-delete-button"
           cancelTestID="cancel-delete-button"
+        />
+        {/* Feature B: Grounded Online Medicine Reference Research Modal */}
+        <MedicineResearchModal
+          visible={showResearchModal}
+          identityPayload={{
+            brandName: name.trim(),
+            manufacturerName: manufacturerName.trim() || null,
+            dosageForm: form,
+            packSizeText:
+              packQuantity.trim() && packUnit ? `${packQuantity.trim()} ${packUnit}` : null,
+            salts: saltRows
+              .filter((r) => r.name.trim().length > 0)
+              .map((r) => ({
+                name: r.name.trim(),
+                amount: r.amount.trim() && Number.isFinite(Number(r.amount.trim())) && Number(r.amount.trim()) > 0
+                  ? Number(r.amount.trim())
+                  : null,
+                unit: r.unit,
+              })),
+          }}
+          existingFormValues={{
+            shortDescription,
+            uses,
+            recommendedAgeGroup,
+            directions,
+            warnings,
+            storageInstructions,
+            prescriptionRequired,
+          }}
+          onApplyAccepted={handleApplyAcceptedResearch}
+          onClose={() => setShowResearchModal(false)}
         />
         {/* Feature 3: Photo Scanner Modal */}
         <MedicineScannerModal
