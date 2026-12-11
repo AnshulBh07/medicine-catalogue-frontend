@@ -133,7 +133,10 @@ export function buildInitialInvoiceReviewDraft(
       discountPercent:
         item.printed.discountPercent.value !== null
           ? String(item.printed.discountPercent.value)
-          : '0',
+          : item.calculated.effectiveDiscountPercent !== null &&
+              item.calculated.effectiveDiscountPercent !== undefined
+            ? String(item.calculated.effectiveDiscountPercent)
+            : '0',
       gstPercent:
         item.calculated.effectiveGstPercent !== null
           ? String(item.calculated.effectiveGstPercent)

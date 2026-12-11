@@ -1098,6 +1098,34 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
           </View>
         ) : null}
 
+        {execution.aiResponse?.documentClassification &&
+        (execution.aiResponse.documentClassification.documentType === 'PURCHASE_INVOICE' ||
+          execution.aiResponse.documentClassification.documentType === 'UNRECOGNIZED') ? (
+          <View style={styles.criticalAlertBanner} testID="review-document-mismatch-banner">
+            <Icon name="warning" size={16} color={colors.errorDark} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.criticalAlertText}>
+                {execution.aiResponse.documentClassification.documentType === 'PURCHASE_INVOICE'
+                  ? 'This photo looks like a Purchase Invoice rather than medicine packaging.'
+                  : 'Document type could not be verified as medicine packaging.'}{' '}
+                {execution.aiResponse.documentClassification.reason ?? ''}
+              </Text>
+              {isAdmin &&
+              execution.aiResponse.documentClassification.documentType === 'PURCHASE_INVOICE' &&
+              navigation ? (
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('PurchaseInvoice')}
+                  testID="btn-switch-to-purchase-invoice"
+                >
+                  <Text style={[styles.criticalAlertText, { textDecorationLine: 'underline' }]}>
+                    Open Purchase Invoice Scanner instead →
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
         {execution.aiResponse?.privacyNotice ? (
           <View style={{ marginTop: spacing.xs }} testID="review-ai-privacy-notice">
             <Text style={styles.photoStripHint}>{execution.aiResponse.privacyNotice}</Text>
@@ -1231,6 +1259,23 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
                   testID="review-matched-composition-banner"
                 >
                   Matches existing composition: {reconciled.resolvedComposition.matchedComposition.displayText}
+                </Text>
+              ) : null}
+              {execution.aiResponse?.extracted.concentrationBasis?.value?.rawText ||
+              execution.localParsed.concentrationBasis?.value?.rawText ? (
+                <Text style={styles.ingredientCountFooter} testID="review-concentration-basis">
+                  Concentration basis:{' '}
+                  {execution.aiResponse?.extracted.concentrationBasis?.value?.rawText ??
+                    execution.localParsed.concentrationBasis?.value?.rawText}
+                </Text>
+              ) : null}
+              {execution.aiResponse?.extracted.containerType?.value?.container ||
+              execution.localParsed.containerType?.value ? (
+                <Text style={styles.ingredientCountFooter} testID="review-container-type">
+                  Container:{' '}
+                  {execution.aiResponse?.extracted.containerType?.value?.rawText ??
+                    execution.aiResponse?.extracted.containerType?.value?.container ??
+                    execution.localParsed.containerType?.value}
                 </Text>
               ) : null}
               <Text style={styles.ingredientCountFooter} testID="review-ingredient-count">

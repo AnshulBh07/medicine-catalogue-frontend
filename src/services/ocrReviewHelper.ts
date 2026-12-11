@@ -1281,19 +1281,30 @@ export interface MappedMedicineFormSaltRow {
   name: string;
   amount: string;
   unit: CompositionSaltUnit;
+  perAmount?: number | null;
+  perUnit?: string | null;
 }
 
 export interface MappedMedicineFormValues {
   name?: string;
   form?: MedicineForm;
+  shortDescription?: string;
   packQuantity?: string;
   packUnit?: MedicinePackUnit;
+  directions?: string;
+  warnings?: string;
+  storageInstructions?: string;
+  prescriptionRequired?: boolean;
   manufacturerName?: string;
   manufacturerId?: string | null;
   batchNumber?: string;
   manufacturingDate?: string;
   expiryDate?: string;
   mrp?: string;
+  privateNotes?: string;
+  routeOfAdministration?: string;
+  concentrationBasis?: string;
+  containerType?: string;
   saltRows?: MappedMedicineFormSaltRow[];
   populatedFieldLabels: string[];
 }
@@ -1411,6 +1422,10 @@ function buildSaltRowsFromConfirmedReview(
           name: ing.resolvedSaltName ?? matched?.name ?? ing.activeExpressionName.trim(),
           amount: ing.amount !== null && Number.isFinite(ing.amount) ? String(ing.amount) : '',
           unit: ing.unit ?? mapRawUnitStringToSaltUnit(ing.rawUnit),
+          ...(ing.perAmount !== null && ing.perAmount !== undefined
+            ? { perAmount: ing.perAmount }
+            : {}),
+          ...(ing.perUnit ? { perUnit: ing.perUnit } : {}),
         };
       });
 
@@ -1431,6 +1446,10 @@ function buildSaltRowsFromConfirmedReview(
           name: matched?.name ?? ing.name.trim(),
           amount: ing.amount !== null && Number.isFinite(ing.amount) ? String(ing.amount) : '',
           unit: mapRawUnitStringToSaltUnit(ing.unit),
+          ...(ing.perAmount !== null && ing.perAmount !== undefined
+            ? { perAmount: ing.perAmount }
+            : {}),
+          ...(ing.perUnit ? { perUnit: ing.perUnit } : {}),
         };
       });
 
@@ -1599,6 +1618,100 @@ export function mapConfirmedReviewToMedicineFormValues(
   if (options.isAdmin && fields.mrp.value && Number.isFinite(fields.mrp.value.amount)) {
     mapped.mrp = String(fields.mrp.value.amount);
     mapped.populatedFieldLabels.push('MRP');
+  }
+
+  // Extended printed packaging fields (storage, schedule/Rx, directions, cautions, mfg licence, concentration basis, route)
+  const aiExt = confirmed.originalExecution?.aiResponse?.extracted;
+  const localExt = confirmed.originalExecution?.localParsed;
+
+  const pickExtText = (
+    aiField?: { value: string | null } | null,
+    localField?: { value: string } | null,
+  ): string | null => {
+    const aiVal = aiField?.value?.trim();
+    if (aiVal) return aiVal;
+    const localVal = localField?.value?.trim();
+    return localVal || null;
+  };
+
+  const genericNameVal = pickExtText(aiExt?.genericName, localExt?.genericName);
+  if (
+    genericNameVal &&
+    (!mapped.name || genericNameVal.toLowerCase() !== mapped.name.toLowerCase())
+  ) {
+    mapped.shortDescription = genericNameVal;
+    mapped.populatedFieldLabels.push('Short Description');
+  }
+
+  const storageVal = pickExtText(aiExt?.storageInstructions, localExt?.storageInstructions);
+  if (storageVal) {
+    mapped.storageInstructions = storageVal;
+    mapped.populatedFieldLabels.push('Storage Instructions');
+  }
+
+  const rxAi = aiExt?.prescriptionRequired?.value;
+  const rxLocal = localExt?.prescriptionRequired?.value;
+  const rxVal = typeof rxAi === 'boolean' ? rxAi : typeof rxLocal === 'boolean' ? rxLocal : null;
+  if (rxVal !== null) {
+    mapped.prescriptionRequired = rxVal;
+    mapped.populatedFieldLabels.push('Prescription Status');
+  }
+
+  const directionsVal = pickExtText(
+    aiExt?.dosageDirectionsPrinted,
+    localExt?.dosageDirectionsPrinted,
+  );
+  if (directionsVal) {
+    mapped.directions = directionsVal;
+    mapped.populatedFieldLabels.push('Directions');
+  }
+
+  const scheduleVal = pickExtText(aiExt?.scheduleWarning, localExt?.scheduleWarning);
+  const cautionsVal = pickExtText(aiExt?.safetyCautionsPrinted, localExt?.safetyCautionsPrinted);
+  const printedWarnings = [scheduleVal, cautionsVal]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .join('\n');
+  if (printedWarnings) {
+    mapped.warnings = printedWarnings;
+    mapped.populatedFieldLabels.push('Warnings');
+  }
+
+  const routeVal = pickExtText(aiExt?.routeOfAdministration, localExt?.routeOfAdministration);
+  if (routeVal) {
+    mapped.routeOfAdministration = routeVal;
+  }
+
+  const basisVal =
+    aiExt?.concentrationBasis?.value?.rawText?.trim() ||
+    localExt?.concentrationBasis?.value?.rawText?.trim() ||
+    null;
+  if (basisVal) {
+    mapped.concentrationBasis = basisVal;
+  }
+
+  const containerVal =
+    aiExt?.containerType?.value?.container?.trim() ||
+    localExt?.containerType?.value?.trim() ||
+    null;
+  if (containerVal) {
+    mapped.containerType = containerVal;
+  }
+
+  // Record printed Mfg. Lic. No. and Marketer cleanly into privateNotes (ADMIN only) without replacing Manufacturer
+  if (options.isAdmin) {
+    const mfgLicVal = pickExtText(aiExt?.mfgLicenseNumber, localExt?.mfgLicenseNumber);
+    const marketerVal = fields.marketer.value?.trim() || null;
+    const noteParts: string[] = [];
+    if (mfgLicVal) {
+      noteParts.push(`Mfg. Lic. No.: ${mfgLicVal}`);
+    }
+    if (marketerVal && (!mapped.manufacturerName || marketerVal.toLowerCase() !== mapped.manufacturerName.toLowerCase())) {
+      noteParts.push(`Marketed by: ${marketerVal}`);
+    }
+    if (noteParts.length > 0) {
+      mapped.privateNotes = noteParts.join(' | ');
+      mapped.populatedFieldLabels.push('Packaging Metadata Notes');
+    }
   }
 
   return mapped;

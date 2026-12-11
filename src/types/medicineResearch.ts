@@ -35,16 +35,22 @@ export interface ValidatedResearchField<T> {
 }
 
 export interface MedicineResearchRequestPayload {
-  brandName: string;
+  brandName?: string | null;
   manufacturerName?: string | null;
   dosageForm?: MedicineForm | null;
+  routeOfAdministration?: string | null;
+  concentrationBasis?: string | null;
   packSizeText?: string | null;
   strengthText?: string | null;
   salts?: Array<{
+    saltId?: string | null;
     name: string;
     amount?: number | null;
     unit?: string | null;
+    perAmount?: number | null;
+    perUnit?: string | null;
   }>;
+  bypassCache?: boolean;
 }
 
 export interface MedicineResearchFormProposals {
@@ -57,16 +63,34 @@ export interface MedicineResearchFormProposals {
   prescriptionRequired: boolean | null;
 }
 
+export type ResearchMatchScope = 'PRODUCT_SPECIFIC' | 'INGREDIENT_LEVEL';
+
+export interface MedicineResearchCacheMetadata {
+  hit: boolean;
+  key: string;
+  keyType: 'CANONICAL_SALT_COMBINATION' | 'BRAND_FALLBACK';
+  canonicalIdentitySummary: string;
+  status: 'COMPLETE' | 'PARTIAL' | 'NOT_CACHED';
+  scope: ResearchMatchScope;
+  cachedAt: string | null;
+  expiresAt: string | null;
+}
+
 export interface MedicineResearchApiResponse {
   provider: 'gemini';
   model: string;
   promptVersion: string;
   durationMs: number;
   attempts: number;
+  cache?: MedicineResearchCacheMetadata;
   research: {
     retrievedAt: string;
     groundedWithWebSearch: boolean;
     searchQueries: string[];
+    researchScope?: ResearchMatchScope;
+    canonicalIdentitySummary?: string;
+    partialCombinationCoverage?: boolean;
+    missingFields?: string[];
     identityVerification: {
       matchedProductSummary: string | null;
       formulationMatchStatus:

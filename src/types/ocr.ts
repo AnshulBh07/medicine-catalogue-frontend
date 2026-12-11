@@ -235,6 +235,22 @@ export interface LocalOcrParseResult {
   expiryDate: OcrExtractedField<OcrExtractedDate> | null;
   mrp: OcrExtractedField<OcrExtractedMrp> | null;
   manufacturer: OcrExtractedField<OcrExtractedManufacturer> | null;
+  /** Optional extended packaging fields detected locally when clearly printed. */
+  genericName?: OcrExtractedField<string> | null;
+  containerType?: OcrExtractedField<string> | null;
+  routeOfAdministration?: OcrExtractedField<string> | null;
+  storageInstructions?: OcrExtractedField<string> | null;
+  scheduleWarning?: OcrExtractedField<string> | null;
+  prescriptionRequired?: OcrExtractedField<boolean> | null;
+  mfgLicenseNumber?: OcrExtractedField<string> | null;
+  dosageDirectionsPrinted?: OcrExtractedField<string> | null;
+  safetyCautionsPrinted?: OcrExtractedField<string> | null;
+  concentrationBasis?: OcrExtractedField<{
+    rawText: string;
+    perAmount: number;
+    perUnit: CompositionSaltUnit;
+    rawPerUnit: string;
+  }> | null;
   status: OcrExtractionStatus;
   missingFields: OcrParseFieldName[];
   ambiguousFields: OcrAmbiguousField[];
@@ -548,13 +564,58 @@ export interface AiConflict {
   }>;
 }
 
+export type PackagingDocumentType =
+  | 'MEDICINE_PACKAGING'
+  | 'MEDICINE_LABEL'
+  | 'PURCHASE_INVOICE'
+  | 'UNRECOGNIZED';
+
+export type PackagingContainerType =
+  | 'BOTTLE'
+  | 'STRIP'
+  | 'BLISTER'
+  | 'VIAL'
+  | 'AMPOULE'
+  | 'TUBE'
+  | 'SACHET'
+  | 'CARTON'
+  | 'JAR'
+  | 'DROPPER'
+  | 'INHALER'
+  | 'SPRAY_BOTTLE'
+  | 'OTHER';
+
+export interface AiDocumentClassification {
+  documentType: PackagingDocumentType;
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW';
+  reason: string;
+  detectedIndicators: string[];
+}
+
+export interface AiContainerTypeValue {
+  container: PackagingContainerType;
+  rawText: string;
+}
+
+export interface AiConcentrationBasisValue {
+  rawText: string;
+  perAmount: number;
+  perUnit: CompositionSaltUnit;
+  rawPerUnit: string;
+}
+
 export interface AiExtractedMedicineData {
+  documentClassification?: AiDocumentClassification;
   medicineName: AiExtractedField<string>;
+  genericName?: AiExtractedField<string>;
   compositionText: AiExtractedField<string>;
   ingredients: AiIngredientItem[];
   ingredientCount: number;
   strength: AiExtractedField<AiStrengthValue>;
   dosageForm: AiExtractedField<OcrExtractedDosageForm>;
+  containerType?: AiExtractedField<AiContainerTypeValue>;
+  routeOfAdministration?: AiExtractedField<string>;
+  concentrationBasis?: AiExtractedField<AiConcentrationBasisValue>;
   packQuantity: AiExtractedField<number>;
   packUnit: AiExtractedField<AiPackUnitValue>;
   batchNumber: AiExtractedField<string>;
@@ -563,6 +624,12 @@ export interface AiExtractedMedicineData {
   mrp: AiExtractedField<AiMrpValue>;
   manufacturer: AiExtractedField<string>;
   marketer: AiExtractedField<string>;
+  storageInstructions?: AiExtractedField<string>;
+  scheduleWarning?: AiExtractedField<string>;
+  prescriptionRequired?: AiExtractedField<boolean>;
+  mfgLicenseNumber?: AiExtractedField<string>;
+  dosageDirectionsPrinted?: AiExtractedField<string>;
+  safetyCautionsPrinted?: AiExtractedField<string>;
 }
 
 export interface AssistedOcrApiResponse {
@@ -573,6 +640,7 @@ export interface AssistedOcrApiResponse {
   photosProcessed: number;
   durationMs: number;
   attempts: number;
+  documentClassification?: AiDocumentClassification;
   extracted: AiExtractedMedicineData;
   resolvedComposition?: ResolvedCompositionProposal | null;
   validationErrors: AiDeterministicValidationIssue[];

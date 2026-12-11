@@ -52,6 +52,18 @@ interface PerImageExtraction {
   expiryDate: OcrExtractedField<OcrExtractedDate> | null;
   mrp: OcrExtractedField<OcrExtractedMrp> | null;
   manufacturer: OcrExtractedField<OcrExtractedManufacturer> | null;
+  storageInstructions: OcrExtractedField<string> | null;
+  scheduleWarning: OcrExtractedField<string> | null;
+  prescriptionRequired: OcrExtractedField<boolean> | null;
+  mfgLicenseNumber: OcrExtractedField<string> | null;
+  dosageDirectionsPrinted: OcrExtractedField<string> | null;
+  safetyCautionsPrinted: OcrExtractedField<string> | null;
+  concentrationBasis: OcrExtractedField<{
+    rawText: string;
+    perAmount: number;
+    perUnit: CompositionSaltUnit;
+    rawPerUnit: string;
+  }> | null;
   ambiguousFields: OcrAmbiguousField[];
   validationErrors: OcrValidationError[];
 }
@@ -338,6 +350,19 @@ function getLineWithContinuation(lines: readonly NormalizedLine[], index: number
   return `${current} ${next}`;
 }
 
+/**
+ * Strips Devanagari / Hindi bilingual helper labels (e.g., "घान संख्या", "निर्माण तिथि",
+ * "अवसान तिथि", "अधिकतम खुदरा मूल्य (सभी कर सहित)") so English label->value extractors
+ * work cleanly on Indian bilingual bottle and carton labels.
+ */
+function stripBilingualDevanagari(text: string): string {
+  return text
+    .replace(/[\u0900-\u097F]+/g, ' ')
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function extractBatchNumberFromLines(
   lines: readonly NormalizedLine[],
   sourceImageIndex: number,
@@ -362,7 +387,8 @@ export function extractBatchNumberFromLines(
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const match = line.normalized.match(labelPattern);
+    const cleanLine = stripBilingualDevanagari(line.normalized);
+    const match = cleanLine.match(labelPattern);
     if (match && match[1]) {
       const candidate = match[1].replace(/[.,;:]+$/, '');
       if (
@@ -379,22 +405,27 @@ export function extractBatchNumberFromLines(
       }
     }
 
-    // Label-only line followed by batch code on the next line
+    // Label-only line (including bilingual Hindi sub-line) followed by batch code on next 1..2 lines
     const labelOnlyPattern =
       /^(?:batch\s*(?:no\.?|number|#)?|b\.?\s*no\.?|b\s*\/\s*n\.?|lot\s*(?:no\.?|number|#)?)\s*[:.#-]?$/i;
-    if (labelOnlyPattern.test(line.normalized) && i + 1 < lines.length) {
-      const nextToken = lines[i + 1].normalized.split(/\s+/)[0]?.replace(/[.,;:]+$/, '') ?? '';
-      if (
-        /^[A-Za-z0-9][A-Za-z0-9\-_/]{1,23}$/.test(nextToken) &&
-        !stopWords.has(nextToken.toLowerCase()) &&
-        !/^\d{2}\/\d{2,4}$/.test(nextToken)
-      ) {
-        return {
-          value: nextToken.toUpperCase(),
-          sourceImageIndex,
-          matchedText: `${line.raw} ${nextToken}`,
-          confidence: null,
-        };
+    if (labelOnlyPattern.test(cleanLine) && i + 1 < lines.length) {
+      for (let look = i + 1; look <= Math.min(lines.length - 1, i + 2); look++) {
+        const nextCleaned = stripBilingualDevanagari(lines[look].normalized);
+        if (!nextCleaned) continue;
+        const nextToken = nextCleaned.split(/\s+/)[0]?.replace(/[.,;:]+$/, '') ?? '';
+        if (
+          /^[A-Za-z0-9][A-Za-z0-9\-_/]{1,23}$/.test(nextToken) &&
+          !stopWords.has(nextToken.toLowerCase()) &&
+          !/^\d{2}\/\d{2,4}$/.test(nextToken)
+        ) {
+          return {
+            value: nextToken.toUpperCase(),
+            sourceImageIndex,
+            matchedText: `${line.raw} ${nextToken}`,
+            confidence: null,
+          };
+        }
+        break;
       }
     }
   }
@@ -682,17 +713,18 @@ export function extractDatesFromLines(
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    const cleanLine = stripBilingualDevanagari(line.normalized);
 
     // Skip "Mfd. by" / "Mfd. in India by" / "Mfg. by" manufacturer lines and "Mfg. Lic. No." license lines
     const isMfgByLine = /\b(?:mfd\.?|mfg\.?)(?:\s+in\s+[a-z\s]{2,20})?\s+by\b/i.test(
-      line.normalized,
+      cleanLine,
     );
-    const isMfgLicLine = /\bmfg\.?\s*lic\.?(?:\s*no\.?)?\b/i.test(line.normalized);
+    const isMfgLicLine = /\bmfg\.?\s*lic\.?(?:\s*no\.?)?\b/i.test(cleanLine);
 
     if (!manufacturingDate && !isMfgByLine && !isMfgLicLine) {
       let fragment: string | null = null;
       let matchedText = line.raw;
-      const match = line.normalized.match(mfgPattern);
+      const match = cleanLine.match(mfgPattern);
       if (match && match[1]) {
         // Stop before inline EXP label if present
         const candidate = match[1]
@@ -702,11 +734,15 @@ export function extractDatesFromLines(
           fragment = candidate;
           matchedText = match[0].trim();
         }
-      } else if (mfgLabelOnly.test(line.normalized) && i + 1 < lines.length) {
-        const nextCandidate = lines[i + 1].normalized.trim();
-        if (nextCandidate && !isDateOrFieldLabel(nextCandidate)) {
-          fragment = nextCandidate;
-          matchedText = `${line.raw} ${lines[i + 1].raw}`;
+      } else if (mfgLabelOnly.test(cleanLine) && i + 1 < lines.length) {
+        for (let look = i + 1; look <= Math.min(lines.length - 1, i + 2); look++) {
+          const nextCandidate = stripBilingualDevanagari(lines[look].normalized);
+          if (!nextCandidate) continue;
+          if (!isDateOrFieldLabel(nextCandidate)) {
+            fragment = nextCandidate;
+            matchedText = `${line.raw} ${lines[look].raw}`;
+          }
+          break;
         }
       }
 
@@ -734,7 +770,7 @@ export function extractDatesFromLines(
     if (!expiryDate) {
       let fragment: string | null = null;
       let matchedText = line.raw;
-      const match = line.normalized.match(expPattern);
+      const match = cleanLine.match(expPattern);
       if (match && match[1]) {
         const candidate = match[1]
           .split(/\b(?:mfg|mfd|expiry|exp\.?|mrp|max(?:imum)?\.?\s*retail\s*price|batch|b\.?no)\b/i)[0]
@@ -743,11 +779,15 @@ export function extractDatesFromLines(
           fragment = candidate;
           matchedText = match[0].trim();
         }
-      } else if (expLabelOnly.test(line.normalized) && i + 1 < lines.length) {
-        const nextCandidate = lines[i + 1].normalized.trim();
-        if (nextCandidate && !isDateOrFieldLabel(nextCandidate)) {
-          fragment = nextCandidate;
-          matchedText = `${line.raw} ${lines[i + 1].raw}`;
+      } else if (expLabelOnly.test(cleanLine) && i + 1 < lines.length) {
+        for (let look = i + 1; look <= Math.min(lines.length - 1, i + 2); look++) {
+          const nextCandidate = stripBilingualDevanagari(lines[look].normalized);
+          if (!nextCandidate) continue;
+          if (!isDateOrFieldLabel(nextCandidate)) {
+            fragment = nextCandidate;
+            matchedText = `${line.raw} ${lines[look].raw}`;
+          }
+          break;
         }
       }
 
@@ -790,10 +830,16 @@ export function extractMrpFromLines(
     /\b(?:gst|cgst|sgst|igst|discount|disc\.?|ptr|pts|purchase\s+rate|net\s+rate|net\s+amount|total\s+amount|grand\s+total|sub\s*total|bill\s+amount|taxable)\b/i;
 
   const mrpLabelPattern =
-    /\b(?:m\.?\s*r\.?\s*p\.?|max(?:imum)?\.?\s*retail\s*price)\b(?:[^0-9OoIl|₹\n]{0,45}?)?(₹|rs\.?|inr)?\s*[:.-]?\s*([0-9OoIl|,]+(?:\.[0-9OoIl|]{1,2})?)/i;
+    /\b(?:m\.?\s*r\.?\s*p\.?|max(?:imum)?\.?\s*retail\s*price)\b(?:[^0-9OoIl|₹\n]{0,60}?)?(₹|rs\.?|inr)?\s*[:.-]?\s*([0-9OoIl|,]+(?:\.[0-9OoIl|]{1,2})?)/i;
 
   const mrpLabelOnly =
-    /^(?:m\.?\s*r\.?\s*p\.?|max(?:imum)?\.?\s*retail\s*price)(?:\s*\(?incl\.?\s*of\s*all\s*taxes\)?)?\s*[:.-]?$/i;
+    /^(?:m\.?\s*r\.?\s*p\.?|max(?:imum)?\.?\s*retail\s*price)(?:\s*(?:₹|rs\.?|inr))?(?:\s*[:.-]?\s*\(?incl(?:usive|\.)?\s*of\s*all\s*taxes\)?)?\s*[:.-]?$/i;
+
+  const stripMrpTaxParens = (s: string): string =>
+    s
+      .replace(/\(\s*(?:incl(?:usive|\.)?\s*(?:of\s+all\s+taxes|gst)|all\s+taxes)?\s*\)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
 
   const detectPriceBasis = (
     context: string,
@@ -813,13 +859,14 @@ export function extractMrpFromLines(
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    const cleanLine = stripMrpTaxParens(stripBilingualDevanagari(line.normalized));
 
     // If line has GST/Discount/Total AND does NOT explicitly say MRP, skip it
-    if (nonMrpPricePattern.test(line.normalized) && !/\b(?:m\.?\s*r\.?\s*p\.?|max(?:imum)?\.?\s*retail\s*price)\b/i.test(line.normalized)) {
+    if (nonMrpPricePattern.test(cleanLine) && !/\b(?:m\.?\s*r\.?\s*p\.?|max(?:imum)?\.?\s*retail\s*price)\b/i.test(cleanLine)) {
       continue;
     }
 
-    const match = line.normalized.match(mrpLabelPattern);
+    const match = cleanLine.match(mrpLabelPattern);
     if (match && match[2]) {
       // Never extract the quantity in "Per 10 Tablets" / "Per 15 Caps" as MRP
       const matchTextLower = match[0].toLowerCase();
@@ -869,41 +916,49 @@ export function extractMrpFromLines(
       };
     }
 
-    // Label-only MRP line followed by price on the next line
-    if (mrpLabelOnly.test(line.normalized) && i + 1 < lines.length) {
-      const nextLine = lines[i + 1];
-      if (!nonMrpPricePattern.test(nextLine.normalized)) {
-        const nextMatch = nextLine.normalized.match(
-          /^(₹|rs\.?|inr)?\s*([0-9OoIl|,]+(?:\.[0-9OoIl|]{1,2})?)/i,
-        );
-        if (nextMatch && nextMatch[2]) {
-          const amount = Number(normalizeNumericToken(nextMatch[2]));
-          if (Number.isFinite(amount) && amount > 0) {
-            const rawCurrency = nextMatch[1]?.trim() ?? null;
-            const currencySymbol = rawCurrency
-              ? rawCurrency === '₹'
-                ? '₹'
-                : rawCurrency.toUpperCase().startsWith('INR')
-                  ? 'INR'
-                  : 'Rs.'
-              : null;
-            return {
-              mrp: {
-                value: {
-                  amount: Number(amount.toFixed(2)),
-                  currency: rawCurrency ? 'INR' : null,
-                  currencySymbol,
-                  priceBasis: detectPriceBasis(`${line.normalized} ${nextLine.normalized}`),
-                  formatted: `${currencySymbol ? `${currencySymbol} ` : ''}${amount.toFixed(2)}`,
+    // Label-only MRP line (possibly followed by "(inclusive of all taxes)" / Hindi sub-line) followed by price
+    if (mrpLabelOnly.test(cleanLine) && i + 1 < lines.length) {
+      const headerHasCurrency = /(₹|rs\.?|inr)/i.exec(cleanLine)?.[1]?.trim() ?? null;
+      for (let look = i + 1; look <= Math.min(lines.length - 1, i + 3); look++) {
+        const nextLine = lines[look];
+        const nextClean = stripBilingualDevanagari(nextLine.normalized);
+        if (!nextClean || /^\(?\s*incl(?:usive|\.)?\s*of\s*all\s*taxes\s*\)?$/i.test(nextClean)) {
+          continue;
+        }
+        if (!nonMrpPricePattern.test(nextClean)) {
+          const nextMatch = nextClean.match(
+            /^(₹|rs\.?|inr)?\s*([0-9OoIl|,]+(?:\.[0-9OoIl|]{1,2})?)/i,
+          );
+          if (nextMatch && nextMatch[2]) {
+            const amount = Number(normalizeNumericToken(nextMatch[2]));
+            if (Number.isFinite(amount) && amount > 0) {
+              const rawCurrency = nextMatch[1]?.trim() ?? headerHasCurrency;
+              const currencySymbol = rawCurrency
+                ? rawCurrency === '₹'
+                  ? '₹'
+                  : rawCurrency.toUpperCase().startsWith('INR')
+                    ? 'INR'
+                    : 'Rs.'
+                : null;
+              return {
+                mrp: {
+                  value: {
+                    amount: Number(amount.toFixed(2)),
+                    currency: rawCurrency ? 'INR' : null,
+                    currencySymbol,
+                    priceBasis: detectPriceBasis(`${cleanLine} ${nextClean}`),
+                    formatted: `${currencySymbol ? `${currencySymbol} ` : ''}${amount.toFixed(2)}`,
+                  },
+                  sourceImageIndex,
+                  matchedText: `${line.raw} ${nextMatch[0].trim()}`,
+                  confidence: null,
                 },
-                sourceImageIndex,
-                matchedText: `${line.raw} ${nextMatch[0].trim()}`,
-                confidence: null,
-              },
-              validationErrors,
-            };
+                validationErrors,
+              };
+            }
           }
         }
+        break;
       }
     }
   }
@@ -1605,13 +1660,21 @@ export function extractPackSizeFromLines(
       }
     }
 
-    // Standalone bottle/tube volume (exclude "5 mg/5 ml" or active ingredient lines)
-    if (!/\b(?:mg|mcg|iu|%)\b/i.test(line.normalized)) {
-      const volMatch = line.normalized.match(standaloneVolumePattern);
+    // Standalone bottle/tube volume (exclude "5 mg/5 ml", measuring-cap graduations, or active ingredient lines)
+    if (
+      !/\b(?:mg|mcg|iu|%)\b/i.test(line.normalized) &&
+      !/\b(?:press|unscrew|break\s+seal|open|measuring|cap)\b/i.test(line.normalized) &&
+      !/\/\s*\d*\s*ml\b/i.test(line.normalized)
+    ) {
+      const volMatch =
+        line.normalized.match(standaloneVolumePattern) ??
+        line.normalized.match(/(?:^|\b(?:rx|net|vol\.?)\s+)([0-9OoIl|]{2,4})\s*(ml|gms?|grams?|g)(?:\.|\b)/i);
       if (volMatch && volMatch[1] && volMatch[2]) {
         const qty = Number(normalizeNumericToken(volMatch[1]));
         const unit = mapPackUnit(volMatch[2]);
-        if (Number.isFinite(qty) && qty >= 5 && unit) {
+        // Bottle/pack liquid volumes are typically >= 10 ml (or >= 5 g for tubes); avoids cap markings (2.5 ml / 5 ml / 7.5 ml)
+        const minThreshold = unit === 'ML' ? 10 : 5;
+        if (Number.isFinite(qty) && qty >= minThreshold && unit) {
           return {
             value: {
               quantity: qty,
@@ -1732,10 +1795,175 @@ export function extractCompositionFromLines(
   return null;
 }
 
+export function extractConcentrationBasisFromLines(
+  lines: readonly NormalizedLine[],
+  sourceImageIndex: number,
+): OcrExtractedField<{
+  rawText: string;
+  perAmount: number;
+  perUnit: CompositionSaltUnit;
+  rawPerUnit: string;
+}> | null {
+  for (const line of lines) {
+    const match = line.normalized.match(/\beach\s+(\d+(?:\.\d+)?)?\s*(ml|g|gm)\s+contains\b/i);
+    if (match && match[2]) {
+      const perAmount = match[1] ? Number(match[1]) : 1;
+      const rawPerUnit = match[2].trim();
+      const perUnit = mapStrengthUnit(rawPerUnit);
+      if (Number.isFinite(perAmount) && perAmount > 0 && perUnit) {
+        return {
+          value: {
+            rawText: match[0].trim(),
+            perAmount,
+            perUnit,
+            rawPerUnit,
+          },
+          sourceImageIndex,
+          matchedText: line.raw,
+          confidence: null,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+export function extractExtendedPackagingFieldsFromLines(
+  lines: readonly NormalizedLine[],
+  sourceImageIndex: number,
+): {
+  storageInstructions: OcrExtractedField<string> | null;
+  scheduleWarning: OcrExtractedField<string> | null;
+  prescriptionRequired: OcrExtractedField<boolean> | null;
+  mfgLicenseNumber: OcrExtractedField<string> | null;
+  dosageDirectionsPrinted: OcrExtractedField<string> | null;
+  safetyCautionsPrinted: OcrExtractedField<string> | null;
+} {
+  let storageInstructions: OcrExtractedField<string> | null = null;
+  let scheduleWarning: OcrExtractedField<string> | null = null;
+  let prescriptionRequired: OcrExtractedField<boolean> | null = null;
+  let mfgLicenseNumber: OcrExtractedField<string> | null = null;
+  const directionParts: string[] = [];
+  const cautionParts: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const clean = stripBilingualDevanagari(line.normalized);
+
+    if (!storageInstructions) {
+      const storMatch = clean.match(/^(?:storage\s*[:.-]?\s*)?(store\s+(?:in|at|below)\b.+)$/i);
+      if (storMatch?.[1]) {
+        const parts = [storMatch[1].trim()];
+        const nextLine = lines[i + 1]?.normalized;
+        if (
+          nextLine &&
+          /(?:below\s+\d|not\s+exceeding|protect\s+from|dry\s+place|direct\s+light|moisture|freeze|cool)/i.test(
+            nextLine,
+          ) &&
+          !/^(?:keep|dosage|schedule|mfg|mfd|batch)/i.test(nextLine)
+        ) {
+          parts.push(nextLine.trim());
+        }
+        const val = parts.join(' ').replace(/\s+/g, ' ').trim();
+        storageInstructions = {
+          value: val,
+          sourceImageIndex,
+          matchedText: parts.join('\n'),
+          confidence: null,
+        };
+      }
+    }
+
+    if (!scheduleWarning) {
+      const schedMatch = clean.match(/\b(schedule\s+h1?\s*prescription\s+drug(?:\s*[-–]?\s*caution)?|schedule\s+x\s*prescription\s+drug|schedule\s+h1?|schedule\s+x)\b/i);
+      if (schedMatch?.[1]) {
+        scheduleWarning = {
+          value: schedMatch[1].trim(),
+          sourceImageIndex,
+          matchedText: line.raw,
+          confidence: null,
+        };
+        prescriptionRequired = {
+          value: true,
+          sourceImageIndex,
+          matchedText: line.raw,
+          confidence: null,
+        };
+      } else if (/^rx\.?$/i.test(clean) && !prescriptionRequired) {
+        scheduleWarning = {
+          value: 'Rx',
+          sourceImageIndex,
+          matchedText: line.raw,
+          confidence: null,
+        };
+        prescriptionRequired = {
+          value: true,
+          sourceImageIndex,
+          matchedText: line.raw,
+          confidence: null,
+        };
+      }
+    }
+
+    if (!mfgLicenseNumber) {
+      const licMatch = clean.match(/\bmfg\.?\s*lic\.?\s*(?:no\.?)?\s*[:.-]?\s*([A-Za-z0-9\-/&,\s]{3,80})/i);
+      if (licMatch?.[1]) {
+        const val = licMatch[1].trim();
+        if (val.length >= 3) {
+          mfgLicenseNumber = {
+            value: val,
+            sourceImageIndex,
+            matchedText: line.raw,
+            confidence: null,
+          };
+        }
+      }
+    }
+
+    if (/shake\s+well\s+before/i.test(clean)) {
+      directionParts.push(clean);
+    }
+    if (/keep\s+(?:the\s+)?(?:medicine\s+)?out\s+of\s+reach\s+of\s+children|keep\s+the\s+cap\s+tightly\s+closed/i.test(clean)) {
+      cautionParts.push(clean);
+    }
+  }
+
+  return {
+    storageInstructions,
+    scheduleWarning,
+    prescriptionRequired,
+    mfgLicenseNumber,
+    dosageDirectionsPrinted:
+      directionParts.length > 0
+        ? {
+            value: directionParts.join('. '),
+            sourceImageIndex,
+            matchedText: directionParts.join('\n'),
+            confidence: null,
+          }
+        : null,
+    safetyCautionsPrinted:
+      cautionParts.length > 0
+        ? {
+            value: cautionParts.join('. '),
+            sourceImageIndex,
+            matchedText: cautionParts.join('\n'),
+            confidence: null,
+          }
+        : null,
+  };
+}
+
 export function extractStrengthFromLines(
   lines: readonly NormalizedLine[],
   sourceImageIndex: number,
   compositionField: OcrExtractedField<string> | null,
+  concentrationBasis?: {
+    rawText: string;
+    perAmount: number;
+    perUnit: CompositionSaltUnit;
+    rawPerUnit: string;
+  } | null,
 ): {
   strength: OcrExtractedField<OcrExtractedStrength> | null;
   ambiguous: OcrAmbiguousField | null;
@@ -1923,7 +2151,26 @@ export function extractStrengthFromLines(
   }
 
   const selected = compositionFound.length > 0 ? compositionFound : found;
-  const components = selected.map((f) => f.component);
+  const components = selected.map((f) => {
+    const comp = f.component;
+    if (
+      concentrationBasis &&
+      f.isInComposition &&
+      comp.perAmount === undefined &&
+      comp.perUnit === undefined &&
+      comp.unit !== 'PERCENT'
+    ) {
+      const denomText = `${concentrationBasis.perAmount === 1 ? '' : `${concentrationBasis.perAmount} `}${concentrationBasis.rawPerUnit.toLowerCase()}`;
+      return {
+        ...comp,
+        perAmount: concentrationBasis.perAmount,
+        perUnit: concentrationBasis.perUnit,
+        rawPerUnit: concentrationBasis.rawPerUnit,
+        formatted: `${comp.formatted}/${denomText}`,
+      };
+    }
+    return comp;
+  });
   const displayText = components.map((c) => c.formatted).join(' + ');
   const matchedText = selected.map((f) => f.lineText).join(', ');
 
@@ -1948,7 +2195,7 @@ export function extractManufacturerFromLines(
   const mfgPattern =
     /\b(?:manufactured(?:\s+in\s+[a-z\s]{2,20})?\s+by|mfd\.?(?:\s+in\s+[a-z\s]{2,20})?\s+by|mfg\.?(?:\s+in\s+[a-z\s]{2,20})?\s+by|made(?:\s+in\s+[a-z\s]{2,20})?\s+by)\s*[:.-]?\s*(.*)$/i;
   const mktPattern =
-    /\b(?:marketed(?:\s+in\s+[a-z\s]{2,20})?\s+by|mktd\.?(?:\s+in\s+[a-z\s]{2,20})?\s+by|distributed(?:\s+in\s+[a-z\s]{2,20})?\s+by)\s*[:.-]?\s*(.*)$/i;
+    /\b(?:marketed(?:\s+in\s+[a-z\s]{2,20})?\s+by|mktd\.?(?:\s+in\s+[a-z\s]{2,20})?\s+by|distributed(?:\s+in\s+[a-z\s]{2,20})?\s+by|manufactured\s+for|mfd\.?\s+for)\s*[:.-]?\s*(.*)$/i;
 
   const cleanCompanyName = (raw: string): string =>
     raw
@@ -2030,7 +2277,7 @@ export function extractManufacturerFromLines(
 }
 
 const GENERIC_COMPOSITION_HEADLINE_SALTS =
-  /\b(?:amoxycillin|amoxicillin|potassium\s+clavulanate|clavulanic\s+acid|lactic\s+acid\s+bacillus|paracetamol|acetaminophen|aceclofenac|diclofenac|pantoprazole|domperidone|rabeprazole|omeprazole|metformin|glimepiride|azithromycin|cefixime|ofloxacin|ornidazole|cetirizine|levocetirizine|montelukast|telmisartan|amlodipine|atorvastatin|rosuvastatin|ibuprofen|nimesulide|serratiopeptidase|chlorpheniramine|phenylephrine)\b/gi;
+  /\b(?:amoxycillin|amoxicillin|potassium\s+clavulanate|clavulanic\s+acid|lactic\s+acid\s+bacillus|paracetamol|acetaminophen|aceclofenac|diclofenac|pantoprazole|domperidone|rabeprazole|omeprazole|metformin|glimepiride|azithromycin|cefixime|cefpodoxime|cefuroxime|cefotaxime|ofloxacin|ornidazole|cetirizine|levocetirizine|montelukast|telmisartan|amlodipine|atorvastatin|rosuvastatin|ibuprofen|nimesulide|serratiopeptidase|chlorpheniramine|phenylephrine|ambroxol|terbutaline|guaiphenesin|guaifenesin|menthol|salbutamol|levosalbutamol|bromhexine|dextromethorphan)\b/gi;
 
 function isGenericCompositionHeadline(norm: string): boolean {
   const matches = norm.match(GENERIC_COMPOSITION_HEADLINE_SALTS);
@@ -2076,7 +2323,7 @@ export function extractMedicineNameFromLines(
   }
 
   const excludedLinePattern =
-    /^(?:rx|schedule\s+h\d?|caution|warning|danger|poison|keep\s+out|store\s+in|protect\s+from|for\s+(?:external|oral|iv|im|paediatric|pediatric)\s+use|composition|active\s+ingredients?|ingredients?|each\s+|contains\b|dosage|directions|batch|b\.?\s*no|b\s*\/\s*n|lot\b|mfg|mfd|exp|expiry|use\s+before|best\s+before|m\.?\s*r\.?\s*p\.?|max(?:imum)?\.?\s*retail\s*price|manufactured|marketed|mktd|distributed|gst|cgst|sgst|discount|total|net\s+|strip\s+of|pack\s+of|bottle\s+of|tube\s+of|box\s+of|per\s+\d+\s*(?:tablets?|tabs?|capsules?|caps?)|regd\.?\s+off|lic\.?\s*no|mfg\.?\s*lic|medicine\s*:|colour|color|excipients|website|®|:registered)/i;
+    /^(?:rx|schedule\s+h\d?|caution|warning|danger|poison|keep\s+out|storage\b|store\s+in|store\s+at|protect\s+from|for\s+(?:external|oral|iv|im|paediatric|pediatric)\s+use|composition|active\s+ingredients?|ingredients?|each\s+|contains\b|dosage|directions|batch|b\.?\s*no|b\s*\/\s*n|lot\b|mfg|mfd|exp|expiry|use\s+before|best\s+before|m\.?\s*r\.?\s*p\.?|max(?:imum)?\.?\s*retail\s*price|manufactured|marketed|mktd|distributed|gst|cgst|sgst|discount|total|net\s+|strip\s+of|pack\s+of|bottle\s+of|tube\s+of|box\s+of|per\s+\d+\s*(?:tablets?|tabs?|capsules?|caps?)|regd\.?\s+off|lic\.?\s*no|mfg\.?\s*lic|medicine\s*:|colour|color|excipients|website|®|:registered)/i;
 
   const companySuffixPattern =
     /\b(?:pvt\.?\s*ltd\.?|private\s+limited|limited|ltd\.?|llp|inc\.?|laboratories|labs|pharma(?:ceuticals)?|healthcare|life\s+sciences|industries)\b/i;
@@ -2140,8 +2387,10 @@ export function extractMedicineNameFromLines(
     if (line.frame && line.frame.height >= 28) score += 2;
     if (line.frame && line.frame.height >= 36) score += 1;
 
-    // Brand + strength or trademark symbol is a strong medicine-name signal (e.g. "Dolo-650", "Primeclav-625® LB", "Augmentin 625 Duo")
+    // Brand + strength or trademark symbol or hyphenated pharmaceutical brand code (e.g. "Dolo-650", "Primeclav-625® LB", "GEXCE-O", "GEKOX-AX")
     if (/[A-Za-z][\s-]*\d+(?:\.\d+)?(?:\s*(?:mg|mcg|g|iu|ml|lb|sr|er|ds|dt|mr|xr|plus|duo|forte|cv))?\b/i.test(norm)) {
+      score += 3;
+    } else if (/^[A-Z][A-Za-z]{2,}-[A-Z0-9]{1,5}(?:\s+[A-Z0-9]{1,5})?$/.test(norm)) {
       score += 3;
     } else if (/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|iu|ml)?\b/i.test(norm)) {
       score += 2;
@@ -2272,12 +2521,15 @@ function parseSingleImage(
   const dosageForm = extractDosageFormFromLines(lines, sourceImageIndex);
   const packSize = extractPackSizeFromLines(lines, sourceImageIndex);
   const compositionText = extractCompositionFromLines(lines, sourceImageIndex);
+  const concentrationBasis = extractConcentrationBasisFromLines(lines, sourceImageIndex);
+  const extendedFields = extractExtendedPackagingFieldsFromLines(lines, sourceImageIndex);
   const manufacturer = extractManufacturerFromLines(lines, sourceImageIndex);
 
   const strengthResult = extractStrengthFromLines(
     lines,
     sourceImageIndex,
     compositionText,
+    concentrationBasis?.value ?? null,
   );
   if (strengthResult.ambiguous) {
     ambiguousFields.push(strengthResult.ambiguous);
@@ -2316,6 +2568,13 @@ function parseSingleImage(
     expiryDate: overprint.expiryDate,
     mrp: overprint.mrp,
     manufacturer,
+    storageInstructions: extendedFields.storageInstructions,
+    scheduleWarning: extendedFields.scheduleWarning,
+    prescriptionRequired: extendedFields.prescriptionRequired,
+    mfgLicenseNumber: extendedFields.mfgLicenseNumber,
+    dosageDirectionsPrinted: extendedFields.dosageDirectionsPrinted,
+    safetyCautionsPrinted: extendedFields.safetyCautionsPrinted,
+    concentrationBasis,
     ambiguousFields,
     validationErrors,
   };
@@ -2679,6 +2938,20 @@ export function parseLocalOcrResult(
     status = 'PARTIAL';
   }
 
+  const storageInstructions = perImage.find((e) => e.storageInstructions)?.storageInstructions ?? null;
+  const scheduleWarning =
+    perImage.find((e) => e.scheduleWarning && /schedule/i.test(e.scheduleWarning.value))
+      ?.scheduleWarning ??
+    perImage.find((e) => e.scheduleWarning)?.scheduleWarning ??
+    null;
+  const prescriptionRequired = perImage.find((e) => e.prescriptionRequired)?.prescriptionRequired ?? null;
+  const mfgLicenseNumber = perImage.find((e) => e.mfgLicenseNumber)?.mfgLicenseNumber ?? null;
+  const dosageDirectionsPrinted =
+    perImage.find((e) => e.dosageDirectionsPrinted)?.dosageDirectionsPrinted ?? null;
+  const safetyCautionsPrinted =
+    perImage.find((e) => e.safetyCautionsPrinted)?.safetyCautionsPrinted ?? null;
+  const concentrationBasis = perImage.find((e) => e.concentrationBasis)?.concentrationBasis ?? null;
+
   return {
     originalText,
     medicineName,
@@ -2691,6 +2964,13 @@ export function parseLocalOcrResult(
     expiryDate,
     mrp,
     manufacturer,
+    ...(storageInstructions ? { storageInstructions } : {}),
+    ...(scheduleWarning ? { scheduleWarning } : {}),
+    ...(prescriptionRequired ? { prescriptionRequired } : {}),
+    ...(mfgLicenseNumber ? { mfgLicenseNumber } : {}),
+    ...(dosageDirectionsPrinted ? { dosageDirectionsPrinted } : {}),
+    ...(safetyCautionsPrinted ? { safetyCautionsPrinted } : {}),
+    ...(concentrationBasis ? { concentrationBasis } : {}),
     status,
     missingFields,
     ambiguousFields,

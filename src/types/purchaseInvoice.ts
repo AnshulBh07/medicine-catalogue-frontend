@@ -68,8 +68,22 @@ export interface InvoicePrintedLineItem {
   netLineAmount: InvoiceExtractedField<number>;
 }
 
+export type InvoiceDocumentType =
+  | 'PURCHASE_INVOICE'
+  | 'MEDICINE_PACKAGING'
+  | 'MEDICINE_LABEL'
+  | 'UNRECOGNIZED';
+
+export interface InvoiceDocumentClassification {
+  documentType: InvoiceDocumentType;
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW';
+  reason: string;
+  detectedIndicators: string[];
+  requiresDocumentReview: boolean;
+}
+
 export interface InvoiceValidationIssue {
-  scope: 'HEADER' | 'LINE_ITEM';
+  scope: 'HEADER' | 'LINE_ITEM' | 'DOCUMENT';
   lineIndex?: number;
   field: string;
   code: string;
@@ -83,6 +97,11 @@ export interface ValidatedInvoiceLineItem {
   calculated: {
     effectiveGstPercent: number | null;
     effectiveGstSource: 'PRINTED_GST' | 'CALCULATED_SGST_PLUS_CGST' | 'PRINTED_IGST' | 'NONE';
+    effectiveDiscountPercent?: number | null;
+    effectiveDiscountSource?:
+      | 'PRINTED_LINE_DISCOUNT'
+      | 'CALCULATED_FROM_HEADER_DISCOUNT'
+      | 'NONE';
     derivedScheme: string | null;
     derivedSchemeSource: 'PRINTED' | 'CALCULATED_FROM_QTY_FREE' | 'NONE';
     expectedGrossAmount: number | null;
@@ -161,12 +180,18 @@ export interface PurchaseInvoiceExtractionResponse {
   pagesProcessed: number;
   durationMs: number;
   attempts: number;
+  documentClassification?: InvoiceDocumentClassification;
   extraction: {
+    documentClassification?: InvoiceDocumentClassification;
     header: InvoiceHeaderData;
     calculatedTotals: {
       calculatedGstSum: number | null;
       calculatedGstSource: 'PRINTED_TOTAL_GST' | 'CALCULATED_CGST_SGST_IGST' | 'NONE';
       calculatedLineAmountSum: number | null;
+      impliedHeaderDiscountPercent?: number | null;
+      expectedNetTotal?: number | null;
+      roundingDifference?: number | null;
+      roundingExplanation?: string | null;
     };
     lineItems: ValidatedInvoiceLineItem[];
     validationIssues: InvoiceValidationIssue[];

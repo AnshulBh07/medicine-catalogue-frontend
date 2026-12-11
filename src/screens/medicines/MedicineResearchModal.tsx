@@ -45,6 +45,11 @@ export interface MedicineResearchModalProps {
     prescriptionRequired: boolean;
   };
   onApplyAccepted: (patch: AcceptedMedicineResearchPatch) => void;
+  onApplyAcceptedMeta?: (meta: {
+    fromCache: boolean;
+    researchScope: 'PRODUCT_SPECIFIC' | 'INGREDIENT_LEVEL';
+    cachedAt: string | null;
+  }) => void;
   onClose: () => void;
 }
 
@@ -187,6 +192,7 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
   identityPayload,
   existingFormValues,
   onApplyAccepted,
+  onApplyAcceptedMeta,
   onClose,
 }) => {
   const [isLoading, setIsLoading] = useState(false);
@@ -207,13 +213,21 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
     setEditedValues({});
   }, [visible]);
 
-  const handleRunResearch = async () => {
-    if (!identityPayload.brandName.trim() || isLoading) return;
+  const hasQueryableIdentity = Boolean(
+    identityPayload.brandName?.trim() ||
+      (identityPayload.salts && identityPayload.salts.some((s) => s.name.trim().length > 0)),
+  );
+
+  const handleRunResearch = async (options?: { bypassCache?: boolean }) => {
+    if (!hasQueryableIdentity || isLoading) return;
     setError(null);
     setIsLoading(true);
     setAcceptedFields({});
     try {
-      const response = await medicineResearchService.lookupMedicineInfo(identityPayload);
+      const response = await medicineResearchService.lookupMedicineInfo({
+        ...identityPayload,
+        ...(options?.bypassCache ? { bypassCache: true } : {}),
+      });
       setResult(response);
       const proposals = response.research.formProposals;
       setEditedValues({
@@ -251,6 +265,17 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
       editedValues,
       prescriptionValue: result.research.formProposals.prescriptionRequired,
     });
+    const scope =
+      result.research.researchScope ??
+      result.cache?.scope ??
+      (result.research.identityVerification.formulationMatchStatus === 'EXACT_MATCH'
+        ? 'PRODUCT_SPECIFIC'
+        : 'INGREDIENT_LEVEL');
+    onApplyAcceptedMeta?.({
+      fromCache: Boolean(result.cache?.hit),
+      researchScope: scope,
+      cachedAt: result.cache?.cachedAt ?? null,
+    });
     onApplyAccepted(patch);
     onClose();
   };
@@ -281,26 +306,41 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
           <ScrollView contentContainerStyle={styles.scrollContent}>
             {/* Identity Summary */}
             <View style={styles.identityBox} testID="research-identity-summary">
-              <Text style={styles.subHeading}>Querying Medicine Identity Only</Text>
-              <Text style={styles.metaText}>Brand: {identityPayload.brandName}</Text>
-              {identityPayload.manufacturerName ? (
+              <Text style={styles.subHeading}>Canonical Formulation Identity</Text>
+              {identityPayload.salts && identityPayload.salts.length > 0 ? (
                 <Text style={styles.metaText}>
-                  Manufacturer: {identityPayload.manufacturerName}
+                  Active Salts:{' '}
+                  {identityPayload.salts
+                    .map((s) => {
+                      const base = s.amount && s.unit ? `${s.name} ${s.amount} ${s.unit}` : s.name;
+                      return s.perAmount && s.perUnit ? `${base}/${s.perAmount} ${s.perUnit}` : base;
+                    })
+                    .join(' + ')}
                 </Text>
               ) : null}
               {identityPayload.dosageForm ? (
                 <Text style={styles.metaText}>Dosage Form: {identityPayload.dosageForm}</Text>
               ) : null}
-              {identityPayload.salts && identityPayload.salts.length > 0 ? (
+              {identityPayload.routeOfAdministration ? (
+                <Text style={styles.metaText}>Route: {identityPayload.routeOfAdministration}</Text>
+              ) : null}
+              {identityPayload.concentrationBasis ? (
                 <Text style={styles.metaText}>
-                  Salts:{' '}
-                  {identityPayload.salts
-                    .map((s) => (s.amount && s.unit ? `${s.name} ${s.amount} ${s.unit}` : s.name))
-                    .join(' + ')}
+                  Concentration Basis: {identityPayload.concentrationBasis}
+                </Text>
+              ) : null}
+              {identityPayload.brandName?.trim() ? (
+                <Text style={styles.metaText}>
+                  Brand (Secondary Signal): {identityPayload.brandName.trim()}
+                </Text>
+              ) : null}
+              {identityPayload.manufacturerName ? (
+                <Text style={styles.metaText}>
+                  Manufacturer: {identityPayload.manufacturerName}
                 </Text>
               ) : null}
               <Text style={styles.privacyHint}>
-                Only medicine identity is sent for Google Search grounding — no user or pricing data.
+                Primary lookup uses canonical salt combination & formulation against FDA / NIH DailyMed monographs — no user or pricing data is transmitted.
               </Text>
             </View>
 
@@ -308,6 +348,7 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
               <PrimaryButton
                 title="Search Authoritative Medicine Sources"
                 onPress={() => void handleRunResearch()}
+                disabled={!hasQueryableIdentity}
                 testID="btn-start-medicine-research"
               />
             ) : null}
@@ -342,6 +383,44 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
                       }
                     />
                   </View>
+                  <View style={styles.citationsWrap}>
+                    <Badge
+                      label={
+                        (result.research.researchScope ?? result.cache?.scope) ===
+                        'PRODUCT_SPECIFIC'
+                          ? 'Product-Specific Source'
+                          : 'Ingredient-Level (Salt Match)'
+                      }
+                      variant={
+                        (result.research.researchScope ?? result.cache?.scope) ===
+                        'PRODUCT_SPECIFIC'
+                          ? 'success'
+                          : 'warning'
+                      }
+                    />
+                    <Badge
+                      label={
+                        result.cache?.hit
+                          ? `Cached Result (${result.cache.cachedAt?.slice(0, 10) ?? 'reused'})`
+                          : 'Fresh Lookup'
+                      }
+                      variant={result.cache?.hit ? 'secondary' : 'primary'}
+                    />
+                    {result.cache?.hit ? (
+                      <TouchableOpacity
+                        style={styles.citationChip}
+                        onPress={() => void handleRunResearch({ bypassCache: true })}
+                        testID="btn-refresh-research-live"
+                      >
+                        <Text style={styles.citationText}>Refresh Live</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                  {result.research.canonicalIdentitySummary ? (
+                    <Text style={styles.metaText}>
+                      Canonical Identity: {result.research.canonicalIdentitySummary}
+                    </Text>
+                  ) : null}
                   {result.research.identityVerification.matchedProductSummary ? (
                     <Text style={styles.bodyText}>
                       {result.research.identityVerification.matchedProductSummary}

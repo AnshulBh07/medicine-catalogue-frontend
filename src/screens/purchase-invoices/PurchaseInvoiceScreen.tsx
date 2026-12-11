@@ -35,6 +35,7 @@ import {
   validateInvoiceReviewDraft,
   type InvoiceImageSelection,
 } from '../../services/purchaseInvoiceService';
+import { createInvoiceFormPrefillSession } from '../../services/invoiceToFormSessionStore';
 import { borderRadius, colors, fontSizes, fontWeights, spacing } from '../../theme';
 import type { PublicMedicine } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
@@ -350,9 +351,17 @@ export const PurchaseInvoiceScreen: React.FC = () => {
           </Text>
           {confirmResult.results.map((r, idx) => (
             <View key={`${r.medicineId}-${idx}`} style={styles.resultRow}>
-              <Text style={styles.resultMedText}>
-                {r.medicineName} — Batch {r.batchNumber}
-              </Text>
+              <View style={styles.flex1}>
+                <Text style={styles.resultMedText}>
+                  {r.medicineName} — Batch {r.batchNumber}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('EditMedicine', { id: r.medicineId })}
+                  testID={`btn-open-confirmed-medicine-${idx}`}
+                >
+                  <Text style={styles.evidenceText}>Open in Medicine Form →</Text>
+                </TouchableOpacity>
+              </View>
               <Badge
                 label={r.action}
                 variant={r.action === 'SKIPPED' ? 'secondary' : 'success'}
@@ -492,6 +501,45 @@ export const PurchaseInvoiceScreen: React.FC = () => {
                 ))}
               </ScrollView>
             ) : null}
+
+            {/* Document Classification Gate Banner */}
+            {(() => {
+              const docClass =
+                extractionResponse.documentClassification ??
+                extractionResponse.extraction.documentClassification;
+              if (!docClass) return null;
+              if (docClass.documentType !== 'PURCHASE_INVOICE' || docClass.requiresDocumentReview) {
+                return (
+                  <View style={styles.errorBox} testID="invoice-document-classification-warning">
+                    <Icon name="alert-triangle" size={16} color={colors.error} />
+                    <View style={styles.flex1}>
+                      <Text style={styles.errorText}>
+                        Document Check: {docClass.documentType.replace(/_/g, ' ')} ({docClass.confidence} confidence)
+                      </Text>
+                      <Text style={styles.metaText}>{docClass.reason}</Text>
+                      {docClass.documentType === 'MEDICINE_PACKAGING' ||
+                      docClass.documentType === 'MEDICINE_LABEL' ? (
+                        <View style={styles.actionsRow}>
+                          <Button
+                            title="Open Add Medicine Scanner"
+                            variant="secondary"
+                            onPress={() => navigation.navigate('AddMedicine')}
+                            testID="btn-switch-to-packaging-scanner"
+                          />
+                          <Button
+                            title="Retake Invoice Photo"
+                            variant="secondary"
+                            onPress={handleReset}
+                            testID="btn-retake-invoice-photo"
+                          />
+                        </View>
+                      ) : null}
+                    </View>
+                  </View>
+                );
+              }
+              return null;
+            })()}
 
             {isDuplicateInvoice ? (
               <View style={styles.warningBanner} testID="duplicate-invoice-banner">
@@ -692,6 +740,18 @@ export const PurchaseInvoiceScreen: React.FC = () => {
                   ₹{extractionResponse.extraction.calculatedTotals.calculatedGstSum.toFixed(2)}
                 </Text>
               ) : null}
+              {extractionResponse.extraction.calculatedTotals.impliedHeaderDiscountPercent ? (
+                <Text style={styles.metaText}>
+                  Derived Invoice Trade Discount:{' '}
+                  {extractionResponse.extraction.calculatedTotals.impliedHeaderDiscountPercent}%
+                  (from printed header DISC. / Sub-Total)
+                </Text>
+              ) : null}
+              {extractionResponse.extraction.calculatedTotals.roundingExplanation ? (
+                <Text style={styles.evidenceText}>
+                  {extractionResponse.extraction.calculatedTotals.roundingExplanation}
+                </Text>
+              ) : null}
             </View>
           </Card>
 
@@ -831,6 +891,29 @@ export const PurchaseInvoiceScreen: React.FC = () => {
                     onPress={() => setPickingLineIndex(line.lineIndex)}
                     testID={`btn-pick-medicine-${line.lineIndex}`}
                   />
+
+                  {!line.selectedMedicineId ? (
+                    <Button
+                      title="Create New Medicine with Invoice Commercials"
+                      variant="secondary"
+                      onPress={() => {
+                        const printedName =
+                          extractedLine?.printed.brandName.value ||
+                          extractedLine?.printed.productDescription.value ||
+                          '';
+                        const sessionId = createInvoiceFormPrefillSession({
+                          draft,
+                          line,
+                          printedName,
+                          packSizeText: extractedLine?.printed.packSizeText.value,
+                        });
+                        navigation.navigate('AddMedicine', {
+                          invoicePrefillSessionId: sessionId,
+                        });
+                      }}
+                      testID={`btn-create-medicine-from-invoice-${line.lineIndex}`}
+                    />
+                  ) : null}
                 </View>
 
                 {/* Existing Batch Overwrite Guard */}
@@ -924,7 +1007,14 @@ export const PurchaseInvoiceScreen: React.FC = () => {
 
                 <View style={styles.twoCol}>
                   <View style={styles.flex1}>
-                    <FormField label="Discount (%)">
+                    <FormField
+                      label={`Discount (%) ${
+                        extractedLine?.calculated.effectiveDiscountSource ===
+                        'CALCULATED_FROM_HEADER_DISCOUNT'
+                          ? '(Derived from Bill Disc.)'
+                          : ''
+                      }`}
+                    >
                       <TextInput
                         value={line.discountPercent}
                         onChangeText={(val) =>

@@ -125,6 +125,11 @@ const EXACT_SALT_SPELLING_SYNONYMS: Record<string, string> = {
   colecalciferol: 'cholecalciferol',
   'vitamin b12': 'methylcobalamin',
   mecobalamin: 'methylcobalamin',
+  guaiphenesin: 'guaifenesin',
+  'terbutaline sulphate': 'terbutaline sulfate',
+  'salbutamol sulphate': 'salbutamol sulfate',
+  'ambroxol hydrochloride': 'ambroxol',
+  'ambroxol hcl': 'ambroxol',
 };
 
 /* -------------------------------------------------------------------------- */
@@ -500,6 +505,11 @@ function buildEntriesFromAiIngredients(
 
     const rawUnit = ing.unit?.trim() ?? null;
     const unit = rawUnit ? mapRawUnitToSaltUnit(rawUnit) : null;
+    const hasPer =
+      typeof ing.perAmount === 'number' &&
+      Number.isFinite(ing.perAmount) &&
+      ing.perAmount > 0 &&
+      Boolean(ing.perUnit?.trim());
     return {
       rawText: ing.rawText,
       canonicalName,
@@ -511,6 +521,13 @@ function buildEntriesFromAiIngredients(
           : null,
       unit,
       rawUnit,
+      ...(hasPer
+        ? {
+            perAmount: ing.perAmount!,
+            perUnit: mapRawUnitToSaltUnit(ing.perUnit!.trim()),
+            rawPerUnit: ing.perUnit!.trim(),
+          }
+        : {}),
     };
   });
 }

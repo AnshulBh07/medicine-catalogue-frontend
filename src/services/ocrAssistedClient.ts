@@ -730,6 +730,82 @@ export function mergeAiWithLocalParseResult(
     status = 'PARTIAL';
   }
 
+  const mergeTextField = (
+    aiField: AiExtractedField<string> | undefined,
+    localField: LocalOcrParseResult['storageInstructions'],
+  ) =>
+    aiField && aiField.value !== null
+      ? {
+          value: aiField.value,
+          sourceImageIndex: aiField.sourceImageIndex ?? 0,
+          matchedText: aiField.supportingText ?? aiField.value,
+          confidence: null,
+        }
+      : localField;
+
+  const storageInstructions = mergeTextField(
+    ai.storageInstructions,
+    localParsed.storageInstructions,
+  );
+  const scheduleWarning = mergeTextField(
+    ai.scheduleWarning,
+    localParsed.scheduleWarning,
+  );
+  const mfgLicenseNumber = mergeTextField(
+    ai.mfgLicenseNumber,
+    localParsed.mfgLicenseNumber,
+  );
+  const routeOfAdministration = mergeTextField(
+    ai.routeOfAdministration,
+    localParsed.routeOfAdministration,
+  );
+  const genericName = mergeTextField(ai.genericName, localParsed.genericName);
+  const dosageDirectionsPrinted = mergeTextField(
+    ai.dosageDirectionsPrinted,
+    localParsed.dosageDirectionsPrinted,
+  );
+  const safetyCautionsPrinted = mergeTextField(
+    ai.safetyCautionsPrinted,
+    localParsed.safetyCautionsPrinted,
+  );
+  const prescriptionRequired =
+    ai.prescriptionRequired && ai.prescriptionRequired.value !== null
+      ? {
+          value: ai.prescriptionRequired.value,
+          sourceImageIndex: ai.prescriptionRequired.sourceImageIndex ?? 0,
+          matchedText:
+            ai.prescriptionRequired.supportingText ??
+            (ai.prescriptionRequired.value ? 'Rx' : 'OTC'),
+          confidence: null,
+        }
+      : localParsed.prescriptionRequired;
+  const concentrationBasis =
+    ai.concentrationBasis && ai.concentrationBasis.value !== null
+      ? {
+          value: {
+            rawText: ai.concentrationBasis.value.rawText,
+            perAmount: ai.concentrationBasis.value.perAmount ?? 5,
+            perUnit: ai.concentrationBasis.value.perUnit ?? 'ML',
+            rawPerUnit: ai.concentrationBasis.value.rawPerUnit ?? 'ml',
+          },
+          sourceImageIndex: ai.concentrationBasis.sourceImageIndex ?? 0,
+          matchedText:
+            ai.concentrationBasis.supportingText ??
+            ai.concentrationBasis.value.rawText,
+          confidence: null,
+        }
+      : localParsed.concentrationBasis;
+  const containerType =
+    ai.containerType && ai.containerType.value !== null
+      ? {
+          value: ai.containerType.value.container,
+          sourceImageIndex: ai.containerType.sourceImageIndex ?? 0,
+          matchedText:
+            ai.containerType.supportingText ?? ai.containerType.value.rawText,
+          confidence: null,
+        }
+      : localParsed.containerType;
+
   return {
     ...localParsed,
     medicineName,
@@ -742,6 +818,16 @@ export function mergeAiWithLocalParseResult(
     expiryDate,
     mrp,
     manufacturer,
+    ...(storageInstructions !== undefined ? { storageInstructions } : {}),
+    ...(scheduleWarning !== undefined ? { scheduleWarning } : {}),
+    ...(prescriptionRequired !== undefined ? { prescriptionRequired } : {}),
+    ...(mfgLicenseNumber !== undefined ? { mfgLicenseNumber } : {}),
+    ...(routeOfAdministration !== undefined ? { routeOfAdministration } : {}),
+    ...(concentrationBasis !== undefined ? { concentrationBasis } : {}),
+    ...(containerType !== undefined ? { containerType } : {}),
+    ...(genericName !== undefined ? { genericName } : {}),
+    ...(dosageDirectionsPrinted !== undefined ? { dosageDirectionsPrinted } : {}),
+    ...(safetyCautionsPrinted !== undefined ? { safetyCautionsPrinted } : {}),
     missingFields,
     status,
   };

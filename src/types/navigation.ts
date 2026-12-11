@@ -17,7 +17,13 @@ export type RootStackParamList = {
   MainTabs: NavigatorScreenParams<AppTabsParamList>;
   Medicines: undefined;
   MedicineDetails: { id: string };
-  AddMedicine: { returnDealParams?: boolean; ocrReviewSessionId?: string } | undefined;
+  AddMedicine:
+    | {
+        returnDealParams?: boolean;
+        ocrReviewSessionId?: string;
+        invoicePrefillSessionId?: string;
+      }
+    | undefined;
   OcrReview: { sessionId: string; returnDealParams?: boolean };
   EditMedicine: { id: string };
   MRs: undefined;

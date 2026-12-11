@@ -26,6 +26,10 @@ import {
   markOcrReviewSessionApplied,
 } from '../../services/ocrReviewSessionStore';
 import {
+  getInvoiceFormPrefillSession,
+  markInvoiceFormPrefillSessionApplied,
+} from '../../services/invoiceToFormSessionStore';
+import {
   isValidIsoCalendarDate,
   parseStrictDecimal,
 } from '../../utils/validation.utils';
@@ -149,6 +153,39 @@ export interface FormSaltRow {
   name: string;
   amount: string;
   unit: CompositionSaltUnit;
+  perAmount?: number | null;
+  perUnit?: string | null;
+}
+
+export type FieldProvenanceSource =
+  | 'OCR'
+  | 'INVOICE'
+  | 'RESEARCH'
+  | 'EXISTING_BATCH'
+  | 'MANUAL';
+
+export interface FieldProvenanceEntry {
+  source: FieldProvenanceSource;
+  label: string;
+}
+
+function formatCommercialSchemeForForm(scheme: unknown): string | null {
+  if (typeof scheme === 'string') {
+    const trimmed = scheme.trim();
+    return trimmed || null;
+  }
+  if (scheme && typeof scheme === 'object') {
+    const rec = scheme as Record<string, unknown>;
+    if (typeof rec.description === 'string' && rec.description.trim()) {
+      return rec.description.trim();
+    }
+    const buy = typeof rec.buy === 'number' && Number.isFinite(rec.buy) ? rec.buy : null;
+    const free = typeof rec.free === 'number' && Number.isFinite(rec.free) ? rec.free : null;
+    if (buy !== null && free !== null && (buy > 0 || free > 0)) {
+      return `${buy} + ${free} Free`;
+    }
+  }
+  return null;
 }
 
 export type { SelectedMedicineImage };
@@ -157,6 +194,7 @@ export interface MedicineFormProps {
   mode: 'create' | 'edit';
   medicineId?: string;
   ocrReviewSessionId?: string;
+  invoicePrefillSessionId?: string;
   returnDealParams?: boolean;
   onSuccess?: (medicine: PublicMedicine) => void;
   onDeleteSuccess?: () => void;
@@ -167,6 +205,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   mode,
   medicineId,
   ocrReviewSessionId,
+  invoicePrefillSessionId,
   returnDealParams,
   onSuccess,
   onDeleteSuccess,
@@ -228,6 +267,17 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   const commercialDetailsLoadedRef = useRef(false);
   const commercialDetailsDirtyRef = useRef(false);
 
+  // Per-field source provenance & manual edit protection (prevents OCR/research/invoice from overwriting user edits)
+  const [fieldProvenance, setFieldProvenance] = useState<Record<string, FieldProvenanceEntry>>({});
+  const manuallyEditedFieldsRef = useRef<Set<string>>(new Set());
+  const [ocrRouteOfAdministration, setOcrRouteOfAdministration] = useState<string | null>(null);
+  const [ocrConcentrationBasis, setOcrConcentrationBasis] = useState<string | null>(null);
+  const lastResearchMetaRef = useRef<{
+    fromCache: boolean;
+    researchScope: 'PRODUCT_SPECIFIC' | 'INGREDIENT_LEVEL';
+    cachedAt: string | null;
+  } | null>(null);
+
   // Feature 3: Medicine Photo Scanner State
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [showResearchModal, setShowResearchModal] = useState(false);
@@ -286,10 +336,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   }, []);
 
   // Restore Draft on Mount (Create Mode & Admin)
-  // Never allow a stale saved draft to overwrite confirmed OCR review values.
+  // Never allow a stale saved draft to overwrite confirmed OCR review or invoice prefill values.
   useEffect(() => {
     if (mode !== 'create' || !isAdmin || isAuthLoading) return;
-    if (ocrReviewSessionId || activeOcrSessionIdRef.current) {
+    if (ocrReviewSessionId || activeOcrSessionIdRef.current || invoicePrefillSessionId) {
       initialDraftCheckedRef.current = true;
       return;
     }
@@ -299,7 +349,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     async function restoreDraft() {
       try {
         const draft = await storage.getMedicineDraft();
-        if (!draft || !isMounted || ocrReviewSessionId || activeOcrSessionIdRef.current) return;
+        if (
+          !draft ||
+          !isMounted ||
+          ocrReviewSessionId ||
+          activeOcrSessionIdRef.current ||
+          invoicePrefillSessionId
+        ) {
+          return;
+        }
 
         if (draft.name) setName(draft.name);
         if (draft.form) setForm(draft.form as MedicineFormType);
@@ -379,6 +437,25 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   const markCommercialDirty = () => {
     commercialDetailsDirtyRef.current = true;
     markDirty();
+  };
+
+  const recordManualEdit = (fieldKey: string, isCommercial = false) => {
+    manuallyEditedFieldsRef.current.add(fieldKey);
+    setFieldProvenance((prev) => ({
+      ...prev,
+      [fieldKey]: { source: 'MANUAL', label: 'Manually edited' },
+    }));
+    if (isCommercial) {
+      markCommercialDirty();
+    } else {
+      markDirty();
+    }
+  };
+
+  const getProvenanceHint = (fieldKey: string, baseHelper?: string): string | undefined => {
+    const prov = fieldProvenance[fieldKey];
+    if (!prov) return baseHelper;
+    return baseHelper ? `${baseHelper} • Source: ${prov.label}` : `Source: ${prov.label}`;
   };
 
   // Auto-Save Draft on Change (Create Mode)
@@ -680,6 +757,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       const isCreatePristine =
         mode === 'create' &&
         !ocrReviewSessionId &&
+        !invoicePrefillSessionId &&
         !activeOcrSessionIdRef.current &&
         !isDirtyRef.current &&
         !isDraftRestoredRef.current &&
@@ -798,27 +876,34 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           if (isMountedRef.current && commRes && commRes.commercialDetails) {
             const cd = commRes.commercialDetails;
             commercialDetailsLoadedRef.current = true;
+            const batchProv: Record<string, FieldProvenanceEntry> = {};
             if (cd.purchaseRate !== undefined && cd.purchaseRate !== null) {
               setPurchaseRate(String(cd.purchaseRate));
+              batchProv.purchaseRate = { source: 'EXISTING_BATCH', label: 'Existing batch' };
             }
             if (cd.mrp !== undefined && cd.mrp !== null) {
               setMrp(String(cd.mrp));
+              batchProv.mrp = { source: 'EXISTING_BATCH', label: 'Existing batch' };
             }
             if (cd.discountPercent !== undefined && cd.discountPercent !== null) {
               setDiscountPercent(String(cd.discountPercent));
+              batchProv.discountPercent = { source: 'EXISTING_BATCH', label: 'Existing batch' };
             }
             if (cd.gstPercent !== undefined && cd.gstPercent !== null) {
               setGstPercent(String(cd.gstPercent));
+              batchProv.gstPercent = { source: 'EXISTING_BATCH', label: 'Existing batch' };
             }
-            if (cd.scheme !== undefined && cd.scheme !== null) {
-              if (typeof cd.scheme === 'object' && 'description' in cd.scheme) {
-                setScheme(String((cd.scheme as { description: string }).description));
-              } else if (typeof cd.scheme === 'string') {
-                setScheme(cd.scheme);
-              }
+            const formattedScheme = formatCommercialSchemeForForm(cd.scheme);
+            if (formattedScheme) {
+              setScheme(formattedScheme);
+              batchProv.scheme = { source: 'EXISTING_BATCH', label: 'Existing batch' };
             }
             if (cd.privateNotes) {
               setPrivateNotes(cd.privateNotes);
+              batchProv.privateNotes = { source: 'EXISTING_BATCH', label: 'Existing batch' };
+            }
+            if (Object.keys(batchProv).length > 0) {
+              setFieldProvenance((prev) => ({ ...prev, ...batchProv }));
             }
           }
         } catch {
@@ -871,7 +956,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   };
 
   const handleUpdateSaltName = (index: number, val: string) => {
-    markDirty();
+    recordManualEdit('salts');
     const row = saltRows[index];
     if (!row) return;
 
@@ -910,7 +995,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   };
 
   const handleUpdateSaltAmount = (index: number, val: string) => {
-    markDirty();
+    recordManualEdit('salts');
     setSaltRows((prev) => {
       const updated = [...prev];
       updated[index] = { ...updated[index], amount: val };
@@ -934,7 +1019,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   };
 
   const handleUpdateManufacturerName = (val: string) => {
-    markDirty();
+    recordManualEdit('manufacturer');
     const match = manufacturers.find((m) => m.name.toLowerCase() === val.trim().toLowerCase());
     setManufacturerName(val);
     setManufacturerId(match ? match.id : null);
@@ -1356,29 +1441,106 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         isAdmin,
       });
 
-      // Explicitly clear unpopulated OCR-mapped fields so stale drafts or defaults never survive
-      setName(mapped.name ?? '');
-      if (mapped.form !== undefined) {
+      const manual = manuallyEditedFieldsRef.current;
+      const nextProv: Record<string, FieldProvenanceEntry> = {};
+      const ocrEntry: FieldProvenanceEntry = { source: 'OCR', label: 'Packaging OCR' };
+
+      if (!manual.has('name')) {
+        setName(mapped.name ?? '');
+        if (mapped.name) nextProv.name = ocrEntry;
+      }
+      if (!manual.has('form') && mapped.form !== undefined) {
         setForm(mapped.form);
+        nextProv.form = ocrEntry;
       }
-      if (mapped.saltRows && mapped.saltRows.length > 0) {
-        setSaltRows(mapped.saltRows);
-      } else {
-        setSaltRows([createEmptySaltRow('salt-row-1')]);
+      if (!manual.has('salts')) {
+        if (mapped.saltRows && mapped.saltRows.length > 0) {
+          setSaltRows(mapped.saltRows);
+          nextProv.salts = ocrEntry;
+        } else {
+          setSaltRows([createEmptySaltRow('salt-row-1')]);
+        }
       }
-      if (mapped.packQuantity !== undefined) {
-        setPackQuantity(mapped.packQuantity);
+      if (!manual.has('packQuantity')) {
+        if (mapped.packQuantity !== undefined) {
+          setPackQuantity(mapped.packQuantity);
+          nextProv.packQuantity = ocrEntry;
+        } else if (mapped.form && mapped.form !== 'TABLET') {
+          // Never leave stale default '10' tablets behind for non-tablet formulations
+          setPackQuantity((prev) => (prev === '10' ? '' : prev));
+        }
       }
-      if (mapped.packUnit !== undefined) {
-        setPackUnit(mapped.packUnit);
+      if (!manual.has('packUnit')) {
+        if (mapped.packUnit !== undefined) {
+          setPackUnit(mapped.packUnit);
+          nextProv.packUnit = ocrEntry;
+        } else if (mapped.form && mapped.form !== 'TABLET') {
+          // Never leave stale default 'TABLET' packUnit behind for syrups/liquids/injections
+          setPackUnit((prev) => (prev === 'TABLET' ? null : prev));
+        }
       }
-      setManufacturerName(mapped.manufacturerName ?? '');
-      setManufacturerId(mapped.manufacturerId ?? null);
-      setBatchNumber(mapped.batchNumber ?? '');
-      setManufacturingDate(mapped.manufacturingDate ?? '');
-      setExpiryDate(mapped.expiryDate ?? '');
-      if (isAdmin) {
-        setMrp(mapped.mrp ?? '');
+      if (!manual.has('manufacturer')) {
+        setManufacturerName(mapped.manufacturerName ?? '');
+        setManufacturerId(mapped.manufacturerId ?? null);
+        if (mapped.manufacturerName) nextProv.manufacturer = ocrEntry;
+      }
+      if (!manual.has('batchNumber')) {
+        setBatchNumber((prev) => mapped.batchNumber ?? (invoicePrefillSessionId ? prev : ''));
+        if (mapped.batchNumber) nextProv.batchNumber = ocrEntry;
+      }
+      if (!manual.has('manufacturingDate')) {
+        setManufacturingDate(mapped.manufacturingDate ?? '');
+        if (mapped.manufacturingDate) nextProv.manufacturingDate = ocrEntry;
+      }
+      if (!manual.has('expiryDate')) {
+        setExpiryDate((prev) => mapped.expiryDate ?? (invoicePrefillSessionId ? prev : ''));
+        if (mapped.expiryDate) nextProv.expiryDate = ocrEntry;
+      }
+      if (isAdmin && !manual.has('mrp')) {
+        setMrp((prev) => mapped.mrp ?? (invoicePrefillSessionId ? prev : ''));
+        if (mapped.mrp) nextProv.mrp = ocrEntry;
+      }
+
+      // Apply extended printed packaging fields without overwriting manual edits or erasing existing values
+      if (mapped.shortDescription && !manual.has('shortDescription')) {
+        setShortDescription((prev) => prev.trim() ? prev : mapped.shortDescription!);
+        nextProv.shortDescription = ocrEntry;
+      }
+      if (mapped.storageInstructions && !manual.has('storageInstructions')) {
+        setStorageInstructions(mapped.storageInstructions);
+        nextProv.storageInstructions = ocrEntry;
+      }
+      if (mapped.prescriptionRequired !== undefined && !manual.has('prescriptionRequired')) {
+        setPrescriptionRequired(mapped.prescriptionRequired);
+        nextProv.prescriptionRequired = ocrEntry;
+      }
+      if (mapped.directions && !manual.has('directions')) {
+        setDirections((prev) => prev.trim() ? prev : mapped.directions!);
+        nextProv.directions = ocrEntry;
+      }
+      if (mapped.warnings && !manual.has('warnings')) {
+        setWarnings((prev) => prev.trim() ? prev : mapped.warnings!);
+        nextProv.warnings = ocrEntry;
+      }
+      if (isAdmin && mapped.privateNotes && !manual.has('privateNotes')) {
+        setPrivateNotes((prev) =>
+          prev.trim()
+            ? prev.includes(mapped.privateNotes!)
+              ? prev
+              : `${prev}\n${mapped.privateNotes!}`
+            : mapped.privateNotes!,
+        );
+        nextProv.privateNotes = ocrEntry;
+      }
+      if (mapped.routeOfAdministration) {
+        setOcrRouteOfAdministration(mapped.routeOfAdministration);
+      }
+      if (mapped.concentrationBasis) {
+        setOcrConcentrationBasis(mapped.concentrationBasis);
+      }
+
+      if (Object.keys(nextProv).length > 0) {
+        setFieldProvenance((prev) => ({ ...prev, ...nextProv }));
       }
 
       setActiveOcrSessionId(sessionIdToApply);
@@ -1398,8 +1560,118 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
       markOcrReviewSessionApplied(sessionIdToApply, session.confirmedResult.confirmedAt);
     },
-    [mode, salts, manufacturers, isAdmin],
+    [mode, salts, manufacturers, isAdmin, invoicePrefillSessionId],
   );
+
+  // Apply Purchase Invoice commercial & batch prefill when creating a new medicine from an invoice line
+  const applyInvoicePrefillSession = useCallback(
+    (prefillId: string | null | undefined) => {
+      if (mode !== 'create' || !prefillId) return;
+      const session = getInvoiceFormPrefillSession(prefillId);
+      if (!session || session.lastAppliedAt) return;
+
+      const manual = manuallyEditedFieldsRef.current;
+      const invEntry: FieldProvenanceEntry = {
+        source: 'INVOICE',
+        label: session.invoiceNumber
+          ? `Purchase Invoice #${session.invoiceNumber}`
+          : 'Purchase Invoice',
+      };
+      const nextProv: Record<string, FieldProvenanceEntry> = {};
+      const appliedLabels: string[] = [];
+
+      if (session.medicineName && !manual.has('name')) {
+        setName((prev) => (prev.trim() ? prev : session.medicineName));
+        nextProv.name = invEntry;
+        appliedLabels.push('Medicine Name');
+      }
+      if (session.form && !manual.has('form')) {
+        setForm(session.form);
+        nextProv.form = invEntry;
+        appliedLabels.push('Dosage Form');
+      }
+      if (session.packQuantity && !manual.has('packQuantity')) {
+        setPackQuantity(session.packQuantity);
+        nextProv.packQuantity = invEntry;
+        appliedLabels.push('Pack Quantity');
+      }
+      if (session.packUnit && !manual.has('packUnit')) {
+        setPackUnit(session.packUnit);
+        nextProv.packUnit = invEntry;
+        appliedLabels.push('Pack Unit');
+      }
+      if (session.batchNumber && !manual.has('batchNumber')) {
+        setBatchNumber(session.batchNumber);
+        nextProv.batchNumber = invEntry;
+        appliedLabels.push('Batch');
+      }
+      if (session.expiryDate && !manual.has('expiryDate')) {
+        setExpiryDate(session.expiryDate);
+        nextProv.expiryDate = invEntry;
+        appliedLabels.push('Expiry');
+      }
+      if (isAdmin) {
+        if (session.mrp && !manual.has('mrp')) {
+          setMrp(session.mrp);
+          nextProv.mrp = invEntry;
+          appliedLabels.push('MRP');
+        }
+        if (session.purchaseRate && !manual.has('purchaseRate')) {
+          setPurchaseRate(session.purchaseRate);
+          nextProv.purchaseRate = invEntry;
+          appliedLabels.push('Purchase Rate');
+        }
+        if (session.discountPercent && !manual.has('discountPercent')) {
+          setDiscountPercent(session.discountPercent);
+          nextProv.discountPercent = invEntry;
+          appliedLabels.push('Discount %');
+        }
+        if (session.gstPercent && !manual.has('gstPercent')) {
+          setGstPercent(session.gstPercent);
+          nextProv.gstPercent = invEntry;
+          appliedLabels.push('GST %');
+        }
+        if (session.scheme && !manual.has('scheme')) {
+          setScheme(session.scheme);
+          nextProv.scheme = invEntry;
+          appliedLabels.push('Scheme');
+        }
+        if (session.privateNotes && !manual.has('privateNotes')) {
+          setPrivateNotes((prev) =>
+            prev.trim()
+              ? prev.includes(session.privateNotes)
+                ? prev
+                : `${prev}\n${session.privateNotes}`
+              : session.privateNotes,
+          );
+          nextProv.privateNotes = invEntry;
+          appliedLabels.push('Invoice Notes');
+        }
+      }
+
+      if (Object.keys(nextProv).length > 0) {
+        setFieldProvenance((prev) => ({ ...prev, ...nextProv }));
+      }
+      isDirtyRef.current = true;
+      setIsDirty(true);
+      commercialDetailsDirtyRef.current = true;
+      setScanFeedback({
+        type: 'success',
+        message:
+          appliedLabels.length > 0
+            ? `Commercial & batch values loaded from Purchase Invoice (${appliedLabels.join(', ')}). Complete composition & packaging details or scan packaging before saving.`
+            : 'Purchase invoice context loaded. Complete medicine details below before saving.',
+      });
+      markInvoiceFormPrefillSessionApplied(prefillId);
+    },
+    [mode, isAdmin],
+  );
+
+  useEffect(() => {
+    if (invoicePrefillSessionId) {
+      applyInvoicePrefillSession(invoicePrefillSessionId);
+    }
+  }, [invoicePrefillSessionId, applyInvoicePrefillSession]);
 
   useEffect(() => {
     const candidateSessionId = ocrReviewSessionId ?? activeOcrSessionId;
@@ -1414,41 +1686,116 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       if (candidateSessionId) {
         applyConfirmedReviewSession(candidateSessionId);
       }
+      if (invoicePrefillSessionId) {
+        applyInvoicePrefillSession(invoicePrefillSessionId);
+      }
+      // Refresh latest commercial details in edit mode when returning from PurchaseInvoice confirmation
+      if (mode === 'edit' && medicineId && !commercialDetailsDirtyRef.current) {
+        void (async () => {
+          try {
+            const commRes = await apiClient.get<{ commercialDetails: PublicCommercialDetails }>(
+              `/medicines/${medicineId}/commercial-details`,
+            );
+            if (!isMountedRef.current || !commRes?.commercialDetails || commercialDetailsDirtyRef.current) {
+              return;
+            }
+            const cd = commRes.commercialDetails;
+            commercialDetailsLoadedRef.current = true;
+            const batchProv: Record<string, FieldProvenanceEntry> = {};
+            if (cd.purchaseRate !== undefined && cd.purchaseRate !== null) {
+              setPurchaseRate(String(cd.purchaseRate));
+              batchProv.purchaseRate = { source: 'EXISTING_BATCH', label: 'Existing batch' };
+            }
+            if (cd.mrp !== undefined && cd.mrp !== null) {
+              setMrp(String(cd.mrp));
+              batchProv.mrp = { source: 'EXISTING_BATCH', label: 'Existing batch' };
+            }
+            if (cd.discountPercent !== undefined && cd.discountPercent !== null) {
+              setDiscountPercent(String(cd.discountPercent));
+              batchProv.discountPercent = { source: 'EXISTING_BATCH', label: 'Existing batch' };
+            }
+            if (cd.gstPercent !== undefined && cd.gstPercent !== null) {
+              setGstPercent(String(cd.gstPercent));
+              batchProv.gstPercent = { source: 'EXISTING_BATCH', label: 'Existing batch' };
+            }
+            const formattedScheme = formatCommercialSchemeForForm(cd.scheme);
+            if (formattedScheme) {
+              setScheme(formattedScheme);
+              batchProv.scheme = { source: 'EXISTING_BATCH', label: 'Existing batch' };
+            }
+            if (cd.privateNotes) {
+              setPrivateNotes(cd.privateNotes);
+              batchProv.privateNotes = { source: 'EXISTING_BATCH', label: 'Existing batch' };
+            }
+            if (Object.keys(batchProv).length > 0) {
+              setFieldProvenance((prev) => ({ ...prev, ...batchProv }));
+            }
+          } catch {
+            // Keep existing form values if refresh fails
+          }
+        })();
+      }
     });
     return unsubscribe;
-  }, [navigation, ocrReviewSessionId, applyConfirmedReviewSession]);
+  }, [
+    navigation,
+    mode,
+    medicineId,
+    ocrReviewSessionId,
+    invoicePrefillSessionId,
+    applyConfirmedReviewSession,
+    applyInvoicePrefillSession,
+  ]);
 
   const handleApplyAcceptedResearch = (patch: AcceptedMedicineResearchPatch) => {
+    const meta = lastResearchMetaRef.current;
     const appliedLabels: string[] = [];
-    if (patch.shortDescription !== undefined) {
+    const nextProv: Record<string, FieldProvenanceEntry> = {};
+    const scopeLabel =
+      meta?.researchScope === 'PRODUCT_SPECIFIC' ? 'Product-specific' : 'Ingredient-level';
+    const cacheLabel = meta?.fromCache ? 'Cached' : 'Fresh';
+    const researchEntry: FieldProvenanceEntry = {
+      source: 'RESEARCH',
+      label: `Research (${cacheLabel} • ${scopeLabel})`,
+    };
+
+    if (patch.shortDescription !== undefined && patch.shortDescription.trim()) {
       setShortDescription(patch.shortDescription);
+      nextProv.shortDescription = researchEntry;
       appliedLabels.push('Short Description');
     }
-    if (patch.uses !== undefined) {
+    if (patch.uses !== undefined && patch.uses.trim()) {
       setUses(patch.uses);
+      nextProv.uses = researchEntry;
       appliedLabels.push('Uses');
     }
-    if (patch.recommendedAgeGroup !== undefined) {
+    if (patch.recommendedAgeGroup !== undefined && patch.recommendedAgeGroup.trim()) {
       setRecommendedAgeGroup(patch.recommendedAgeGroup);
+      nextProv.recommendedAgeGroup = researchEntry;
       appliedLabels.push('Age Group');
     }
-    if (patch.directions !== undefined) {
+    if (patch.directions !== undefined && patch.directions.trim()) {
       setDirections(patch.directions);
+      nextProv.directions = researchEntry;
       appliedLabels.push('Directions');
     }
-    if (patch.warnings !== undefined) {
+    if (patch.warnings !== undefined && patch.warnings.trim()) {
       setWarnings(patch.warnings);
+      nextProv.warnings = researchEntry;
       appliedLabels.push('Warnings');
     }
-    if (patch.storageInstructions !== undefined) {
+    if (patch.storageInstructions !== undefined && patch.storageInstructions.trim()) {
       setStorageInstructions(patch.storageInstructions);
+      nextProv.storageInstructions = researchEntry;
       appliedLabels.push('Storage Instructions');
     }
     if (patch.prescriptionRequired !== undefined) {
       setPrescriptionRequired(patch.prescriptionRequired);
+      nextProv.prescriptionRequired = researchEntry;
       appliedLabels.push('Prescription Status');
     }
     if (appliedLabels.length > 0) {
+      setFieldProvenance((prev) => ({ ...prev, ...nextProv }));
       markDirty();
       setScanFeedback({
         type: 'success',
@@ -2065,12 +2412,17 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         {/* 1. Basic Information */}
         <SectionHeader title="1. Basic Information" />
         <Card style={[styles.card, { zIndex: openDropdown === 'form' ? 100 : 10 }]}>
-          <FormField label="Medicine Name" required error={fieldErrors.name}>
+          <FormField
+            label="Medicine Name"
+            required
+            error={fieldErrors.name}
+            helperText={getProvenanceHint('name')}
+          >
             <TextInput
               placeholder="e.g. Paracetamol 500mg Tablet"
               value={name}
               onChangeText={(val) => {
-                markDirty();
+                recordManualEdit('name');
                 setName(val);
                 if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: '' }));
               }}
@@ -2086,7 +2438,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               options={MEDICINE_FORM_OPTIONS}
               selectedValue={form}
               onSelect={(val) => {
-                markDirty();
+                recordManualEdit('form');
                 setForm(val);
                 setOpenDropdown(null);
                 if (fieldErrors.form) setFieldErrors((p) => ({ ...p, form: '' }));
@@ -2170,12 +2522,18 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             ) : null}
           </View>
 
-          <FormField label="Short Description / Category" helperText="e.g. Analgesic / Antipyretic, Broad-spectrum antibiotic">
+          <FormField
+            label="Short Description / Category"
+            helperText={getProvenanceHint(
+              'shortDescription',
+              'e.g. Analgesic / Antipyretic, Broad-spectrum antibiotic',
+            )}
+          >
             <TextInput
               placeholder="e.g. Analgesic / Antipyretic"
               value={shortDescription}
               onChangeText={(val) => {
-                markDirty();
+                recordManualEdit('shortDescription');
                 setShortDescription(val);
               }}
               testID="input-short-description"
@@ -2351,12 +2709,16 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         <Card style={[styles.card, { zIndex: openDropdown === 'packUnit' ? 100 : 8 }]}>
           <View style={styles.rowTwoCols}>
             <View style={styles.colHalf}>
-              <FormField label="Pack Quantity *" error={fieldErrors.packQuantity} helperText="e.g. 10, 100, 1">
+              <FormField
+                label="Pack Quantity *"
+                error={fieldErrors.packQuantity}
+                helperText={getProvenanceHint('packQuantity', 'e.g. 10, 100, 1')}
+              >
                 <TextInput
                   placeholder="e.g. 10"
                   value={packQuantity}
                   onChangeText={(val) => {
-                    markDirty();
+                    recordManualEdit('packQuantity');
                     setPackQuantity(val);
                     if (fieldErrors.packQuantity) setFieldErrors((p) => ({ ...p, packQuantity: '' }));
                   }}
@@ -2374,7 +2736,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                 options={PACK_UNIT_OPTIONS}
                 selectedValue={packUnit}
                 onSelect={(val) => {
-                  markDirty();
+                  recordManualEdit('packUnit');
                   setPackUnit(val);
                   setOpenDropdown(null);
                   if (fieldErrors.packUnit) setFieldErrors((p) => ({ ...p, packUnit: '' }));
@@ -2425,12 +2787,19 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             </View>
             <TouchableOpacity
               onPress={() => setShowResearchModal(true)}
-              disabled={!name.trim() || isSubmitting}
+              disabled={
+                (!name.trim() && !saltRows.some((r) => r.name.trim().length > 0)) ||
+                isSubmitting
+              }
               style={{
                 paddingHorizontal: 12,
                 paddingVertical: 8,
                 borderRadius: borderRadius.md,
-                backgroundColor: !name.trim() || isSubmitting ? '#94A3B8' : colors.primary,
+                backgroundColor:
+                  (!name.trim() && !saltRows.some((r) => r.name.trim().length > 0)) ||
+                  isSubmitting
+                    ? '#94A3B8'
+                    : colors.primary,
               }}
               testID="btn-research-medicine-online"
             >
@@ -2440,12 +2809,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             </TouchableOpacity>
           </View>
 
-          <FormField label="Therapeutic Uses / Indications" helperText="Conditions or symptoms treated">
+          <FormField
+            label="Therapeutic Uses / Indications"
+            helperText={getProvenanceHint('uses', 'Conditions or symptoms treated')}
+          >
             <TextInput
               placeholder="e.g. Pain relief, fever reduction, arthritis symptom management"
               value={uses}
               onChangeText={(val) => {
-                markDirty();
+                recordManualEdit('uses');
                 setUses(val);
               }}
               multiline
@@ -2462,7 +2834,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               options={AGE_GROUP_OPTIONS}
               selectedValue={recommendedAgeGroup}
               onSelect={(val) => {
-                markDirty();
+                recordManualEdit('recommendedAgeGroup');
                 setRecommendedAgeGroup(val || 'Adults');
                 setOpenDropdown(null);
               }}
@@ -2474,12 +2846,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             />
           </View>
 
-          <FormField label="Directions for Use / Dosage">
+          <FormField
+            label="Directions for Use / Dosage"
+            helperText={getProvenanceHint('directions')}
+          >
             <TextInput
               placeholder="e.g. 1 tablet twice daily after meals or as directed by physician"
               value={directions}
               onChangeText={(val) => {
-                markDirty();
+                recordManualEdit('directions');
                 setDirections(val);
               }}
               multiline
@@ -2489,12 +2864,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             />
           </FormField>
 
-          <FormField label="Warnings & Precautions">
+          <FormField
+            label="Warnings & Precautions"
+            helperText={getProvenanceHint('warnings')}
+          >
             <TextInput
               placeholder="e.g. Do not exceed recommended dose. Consult physician if pregnant."
               value={warnings}
               onChangeText={(val) => {
-                markDirty();
+                recordManualEdit('warnings');
                 setWarnings(val);
               }}
               multiline
@@ -2504,12 +2882,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             />
           </FormField>
 
-          <FormField label="Storage Instructions">
+          <FormField
+            label="Storage Instructions"
+            helperText={getProvenanceHint('storageInstructions')}
+          >
             <TextInput
               placeholder="e.g. Store below 25°C in a dry place protected from light"
               value={storageInstructions}
               onChangeText={(val) => {
-                markDirty();
+                recordManualEdit('storageInstructions');
                 setStorageInstructions(val);
               }}
               testID="input-storage"
@@ -2519,7 +2900,12 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
           {/* Prescription Required Toggle */}
           <View style={styles.prescriptionSection}>
-            <Text style={styles.subFieldLabel}>Prescription Requirement *</Text>
+            <Text style={styles.subFieldLabel}>
+              Prescription Requirement *
+              {fieldProvenance.prescriptionRequired
+                ? ` (${fieldProvenance.prescriptionRequired.label})`
+                : ''}
+            </Text>
             <View style={styles.prescriptionToggleRow} testID="prescription-toggle">
               <TouchableOpacity
                 style={[
@@ -2527,7 +2913,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   !prescriptionRequired && styles.rxOptionActiveOTC,
                 ]}
                 onPress={() => {
-                  markDirty();
+                  recordManualEdit('prescriptionRequired');
                   setPrescriptionRequired(false);
                 }}
                 disabled={isSubmitting}
@@ -2554,7 +2940,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                   prescriptionRequired && styles.rxOptionActiveRx,
                 ]}
                 onPress={() => {
-                  markDirty();
+                  recordManualEdit('prescriptionRequired');
                   setPrescriptionRequired(true);
                 }}
                 disabled={isSubmitting}
@@ -2656,12 +3042,19 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           <>
             <SectionHeader title="7. First Batch Information" />
             <Card style={[styles.card, { zIndex: 5 }]}>
-              <FormField label="Batch Number" error={fieldErrors.batchNumber} helperText="e.g. BATCH-2026-001 (Optional unless adding an initial batch)">
+              <FormField
+                label="Batch Number"
+                error={fieldErrors.batchNumber}
+                helperText={getProvenanceHint(
+                  'batchNumber',
+                  'e.g. BATCH-2026-001 (Optional unless adding an initial batch)',
+                )}
+              >
                 <TextInput
                   placeholder="e.g. BATCH-2026-001"
                   value={batchNumber}
                   onChangeText={(val) => {
-                    markDirty();
+                    recordManualEdit('batchNumber');
                     setBatchNumber(val);
                     if (fieldErrors.batchNumber) setFieldErrors((p) => ({ ...p, batchNumber: '' }));
                   }}
@@ -2676,13 +3069,13 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                     label="Mfg Date (Month / Year)"
                     value={manufacturingDate}
                     onChange={(val) => {
-                      markDirty();
+                      recordManualEdit('manufacturingDate');
                       setManufacturingDate(val || '');
                       if (fieldErrors.manufacturingDate) setFieldErrors((p) => ({ ...p, manufacturingDate: '' }));
                     }}
                     placeholder="Select Month & Year"
                     error={fieldErrors.manufacturingDate}
-                    helperText="e.g. Jan 2026 (Optional)"
+                    helperText={getProvenanceHint('manufacturingDate', 'e.g. Jan 2026 (Optional)')}
                     disabled={isSubmitting}
                     testID="input-manufacturing-date"
                     modalTestID="mfg-month-picker-modal"
@@ -2695,13 +3088,13 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                     value={expiryDate}
                     dayStrategy="last"
                     onChange={(val) => {
-                      markDirty();
+                      recordManualEdit('expiryDate');
                       setExpiryDate(val || '');
                       if (fieldErrors.expiryDate) setFieldErrors((p) => ({ ...p, expiryDate: '' }));
                     }}
                     placeholder="Select Month & Year"
                     error={fieldErrors.expiryDate}
-                    helperText="e.g. Dec 2028"
+                    helperText={getProvenanceHint('expiryDate', 'e.g. Dec 2028')}
                     disabled={isSubmitting}
                     testID="input-expiry-date"
                     modalTestID="exp-month-picker-modal"
@@ -2717,12 +3110,16 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         <Card style={[styles.card, { zIndex: 5 }]}>
           <View style={styles.rowTwoCols}>
             <View style={styles.colHalf}>
-              <FormField label="MRP (₹) *" error={fieldErrors.mrp} helperText="Maximum Retail Price">
+              <FormField
+                label="MRP (₹) *"
+                error={fieldErrors.mrp}
+                helperText={getProvenanceHint('mrp', 'Maximum Retail Price')}
+              >
                 <TextInput
                   placeholder="e.g. 150.00"
                   value={mrp}
                   onChangeText={(val) => {
-                    markCommercialDirty();
+                    recordManualEdit('mrp', true);
                     setMrp(val);
                     if (fieldErrors.mrp) setFieldErrors((p) => ({ ...p, mrp: '' }));
                   }}
@@ -2734,12 +3131,16 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             </View>
 
             <View style={styles.colHalf}>
-              <FormField label="Purchase Rate (₹)" error={fieldErrors.purchaseRate} helperText="Cost from distributor">
+              <FormField
+                label="Purchase Rate (₹)"
+                error={fieldErrors.purchaseRate}
+                helperText={getProvenanceHint('purchaseRate', 'Cost from distributor')}
+              >
                 <TextInput
                   placeholder="e.g. 110.00"
                   value={purchaseRate}
                   onChangeText={(val) => {
-                    markCommercialDirty();
+                    recordManualEdit('purchaseRate', true);
                     setPurchaseRate(val);
                     if (fieldErrors.purchaseRate) setFieldErrors((p) => ({ ...p, purchaseRate: '' }));
                   }}
@@ -2753,12 +3154,16 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
           <View style={styles.rowTwoCols}>
             <View style={styles.colHalf}>
-              <FormField label="Trade Discount (%)" error={fieldErrors.discountPercent}>
+              <FormField
+                label="Trade Discount (%)"
+                error={fieldErrors.discountPercent}
+                helperText={getProvenanceHint('discountPercent')}
+              >
                 <TextInput
                   placeholder="e.g. 10.0"
                   value={discountPercent}
                   onChangeText={(val) => {
-                    markCommercialDirty();
+                    recordManualEdit('discountPercent', true);
                     setDiscountPercent(val);
                     if (fieldErrors.discountPercent) setFieldErrors((p) => ({ ...p, discountPercent: '' }));
                   }}
@@ -2770,12 +3175,16 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             </View>
 
             <View style={styles.colHalf}>
-              <FormField label="GST (%)" error={fieldErrors.gstPercent} helperText="GST rate">
+              <FormField
+                label="GST (%)"
+                error={fieldErrors.gstPercent}
+                helperText={getProvenanceHint('gstPercent', 'GST rate')}
+              >
                 <TextInput
                   placeholder="e.g. 12.0"
                   value={gstPercent}
                   onChangeText={(val) => {
-                    markCommercialDirty();
+                    recordManualEdit('gstPercent', true);
                     setGstPercent(val);
                     if (fieldErrors.gstPercent) setFieldErrors((p) => ({ ...p, gstPercent: '' }));
                   }}
@@ -2787,12 +3196,12 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             </View>
           </View>
 
-          <FormField label="Scheme / Bonus">
+          <FormField label="Scheme / Bonus" helperText={getProvenanceHint('scheme')}>
             <TextInput
               placeholder="e.g. 10 + 1 Free"
               value={scheme}
               onChangeText={(val) => {
-                markCommercialDirty();
+                recordManualEdit('scheme', true);
                 setScheme(val);
               }}
               testID="input-scheme"
@@ -2800,12 +3209,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             />
           </FormField>
 
-          <FormField label="Commercial Private Notes" helperText="Confidential dealer terms and notes">
+          <FormField
+            label="Commercial Private Notes"
+            helperText={getProvenanceHint('privateNotes', 'Confidential dealer terms and notes')}
+          >
             <TextInput
               placeholder="e.g. Special distributor credit term 30 days"
               value={privateNotes}
               onChangeText={(val) => {
-                markCommercialDirty();
+                recordManualEdit('privateNotes', true);
                 setPrivateNotes(val);
               }}
               multiline
@@ -2905,19 +3317,24 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         <MedicineResearchModal
           visible={showResearchModal}
           identityPayload={{
-            brandName: name.trim(),
+            brandName: name.trim() || null,
             manufacturerName: manufacturerName.trim() || null,
             dosageForm: form,
+            routeOfAdministration: ocrRouteOfAdministration,
+            concentrationBasis: ocrConcentrationBasis,
             packSizeText:
               packQuantity.trim() && packUnit ? `${packQuantity.trim()} ${packUnit}` : null,
             salts: saltRows
               .filter((r) => r.name.trim().length > 0)
               .map((r) => ({
+                ...(r.saltId ? { saltId: r.saltId } : {}),
                 name: r.name.trim(),
                 amount: r.amount.trim() && Number.isFinite(Number(r.amount.trim())) && Number(r.amount.trim()) > 0
                   ? Number(r.amount.trim())
                   : null,
                 unit: r.unit,
+                ...(r.perAmount ? { perAmount: r.perAmount } : {}),
+                ...(r.perUnit ? { perUnit: r.perUnit } : {}),
               })),
           }}
           existingFormValues={{
@@ -2928,6 +3345,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             warnings,
             storageInstructions,
             prescriptionRequired,
+          }}
+          onApplyAcceptedMeta={(meta) => {
+            lastResearchMetaRef.current = meta;
           }}
           onApplyAccepted={handleApplyAcceptedResearch}
           onClose={() => setShowResearchModal(false)}
