@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   Modal,
@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   AppScreen,
@@ -31,11 +31,16 @@ import { useAuth } from '../../features/auth';
 import {
   buildConfirmPurchaseInvoicePayload,
   buildInitialInvoiceReviewDraft,
+  buildMatchedOnlyDraftForConfirmation,
   purchaseInvoiceService,
+  summarizeInvoiceLineSelection,
   validateInvoiceReviewDraft,
   type InvoiceImageSelection,
 } from '../../services/purchaseInvoiceService';
-import { createInvoiceFormPrefillSession } from '../../services/invoiceToFormSessionStore';
+import {
+  consumePendingInvoiceCreatedMedicines,
+  createInvoiceFormPrefillSession,
+} from '../../services/invoiceToFormSessionStore';
 import { borderRadius, colors, fontSizes, fontWeights, spacing } from '../../theme';
 import type { PublicMedicine } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
@@ -50,6 +55,7 @@ import type {
 import { calculateCommercialMetrics, formatScheme } from '../../utils/commercial.utils';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
+type PurchaseInvoiceRouteProp = RouteProp<RootStackParamList, 'PurchaseInvoice'>;
 
 function statusBadgeVariant(status: InvoiceFieldStatus): BadgeVariant {
   switch (status) {
@@ -68,6 +74,8 @@ function statusBadgeVariant(status: InvoiceFieldStatus): BadgeVariant {
 
 export const PurchaseInvoiceScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
+  const route = useRoute<PurchaseInvoiceRouteProp>();
+  const importForMedicineForm = route.params?.importForMedicineForm;
   const { isAdmin } = useAuth();
 
   // Stage 1: Capture & Consent
@@ -288,13 +296,61 @@ export const PurchaseInvoiceScreen: React.FC = () => {
     setPickingLineIndex(null);
   };
 
-  const handleConfirmPurchase = async () => {
-    if (!draft || !draftValidation?.valid || isConfirming) return;
+  // Consume any newly created medicine handoffs returned from AddMedicine so returning here
+  // links the medicine ID automatically and skips duplicate batch creation (prevents 409).
+  useEffect(() => {
+    const applyPendingHandoffs = () => {
+      const pending = consumePendingInvoiceCreatedMedicines();
+      if (pending.length === 0) return;
+      setDraft((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          lines: prev.lines.map((line) => {
+            const match = pending.find((h) => h.lineIndex === line.lineIndex);
+            if (!match) return line;
+            return {
+              ...line,
+              selectedMedicineId: match.medicineId,
+              selectedMedicineName: match.medicineName,
+              existingBatchAction: 'SKIP',
+              includeInSave: false,
+              privateNotes: line.privateNotes
+                ? line.privateNotes
+                : `Batch ${match.batchNumber} already created via Medicine Form.`,
+            };
+          }),
+        };
+      });
+    };
+
+    applyPendingHandoffs();
+    const unsubscribe = navigation.addListener?.('focus', applyPendingHandoffs);
+    return () => {
+      unsubscribe?.();
+    };
+  }, [navigation]);
+
+  const lineSelectionSummary = useMemo(
+    () => (draft ? summarizeInvoiceLineSelection(draft) : null),
+    [draft],
+  );
+
+  const handleConfirmPurchase = async (overrideDraft?: EditableInvoiceReviewDraft) => {
+    const targetDraft = overrideDraft ?? draft;
+    if (!targetDraft || isConfirming) return;
+    const validation = overrideDraft
+      ? validateInvoiceReviewDraft(
+          overrideDraft,
+          Boolean(extractionResponse?.catalogueMatch.duplicateCheck.isDuplicate),
+        )
+      : draftValidation;
+    if (!validation?.valid) return;
     setConfirmError(null);
     setIsConfirming(true);
     try {
       const payload = buildConfirmPurchaseInvoicePayload(
-        draft,
+        targetDraft,
         idempotencyKeyRef.current ?? undefined,
       );
       const result = await purchaseInvoiceService.confirmInvoice(payload);
@@ -892,6 +948,39 @@ export const PurchaseInvoiceScreen: React.FC = () => {
                     testID={`btn-pick-medicine-${line.lineIndex}`}
                   />
 
+                  {importForMedicineForm ? (
+                    <Button
+                      title="Import Commercials into Medicine Form"
+                      variant="primary"
+                      onPress={() => {
+                        const printedName =
+                          extractedLine?.printed.brandName.value ||
+                          extractedLine?.printed.productDescription.value ||
+                          '';
+                        const sessionId = createInvoiceFormPrefillSession({
+                          draft,
+                          line,
+                          printedName,
+                          packSizeText: extractedLine?.printed.packSizeText.value,
+                        });
+                        if (
+                          importForMedicineForm.mode === 'edit' &&
+                          importForMedicineForm.medicineId
+                        ) {
+                          navigation.navigate('EditMedicine', {
+                            id: importForMedicineForm.medicineId,
+                            invoicePrefillSessionId: sessionId,
+                          });
+                        } else {
+                          navigation.navigate('AddMedicine', {
+                            invoicePrefillSessionId: sessionId,
+                          });
+                        }
+                      }}
+                      testID={`btn-import-line-to-form-${line.lineIndex}`}
+                    />
+                  ) : null}
+
                   {!line.selectedMedicineId ? (
                     <Button
                       title="Create New Medicine with Invoice Commercials"
@@ -1124,6 +1213,33 @@ export const PurchaseInvoiceScreen: React.FC = () => {
             <View style={styles.errorBox} testID="invoice-confirm-error">
               <Icon name="warning" size={16} color={colors.error} />
               <Text style={styles.errorText}>{confirmError}</Text>
+            </View>
+          ) : null}
+
+          {lineSelectionSummary &&
+          lineSelectionSummary.includedMatchedCount > 0 &&
+          lineSelectionSummary.includedUnmatchedCount > 0 ? (
+            <View style={styles.warningBanner} testID="invoice-partial-confirm-banner">
+              <Icon name="alert-triangle" size={16} color={colors.errorDark} />
+              <View style={styles.flex1}>
+                <Text style={styles.warningBannerText}>
+                  {lineSelectionSummary.includedMatchedCount} matched line(s) ready to save •{' '}
+                  {lineSelectionSummary.includedUnmatchedCount} unmatched line(s) still pending.
+                  You can confirm matched lines now while keeping unmatched lines visible for review.
+                </Text>
+                <Button
+                  title={`Confirm ${lineSelectionSummary.includedMatchedCount} Matched Line(s) Only`}
+                  variant="secondary"
+                  onPress={() => {
+                    if (!draft) return;
+                    const matchedOnlyDraft = buildMatchedOnlyDraftForConfirmation(draft);
+                    setDraft(matchedOnlyDraft);
+                    void handleConfirmPurchase(matchedOnlyDraft);
+                  }}
+                  disabled={isConfirming}
+                  testID="btn-confirm-matched-lines-only"
+                />
+              </View>
             </View>
           ) : null}
 

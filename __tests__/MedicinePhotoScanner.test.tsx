@@ -447,6 +447,9 @@ describe('Phase 1: On-Device Medicine Photo Scanner Integration', () => {
 
     await act(async () => {
       fireEvent.changeText(getByTestId('input-medicine-name'), 'Aspirin 75mg');
+      fireEvent.changeText(getByTestId('select-salt-0'), 'Aspirin');
+      fireEvent.changeText(getByTestId('input-salt-amount-0'), '75');
+      fireEvent.changeText(getByTestId('select-manufacturer'), 'Acme Pharma');
       fireEvent.changeText(getByTestId('input-mrp'), '20.00');
     });
 

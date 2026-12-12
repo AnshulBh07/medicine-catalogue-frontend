@@ -311,8 +311,11 @@ describe('AddMedicineScreen - Cloudflare R2 Image Upload & Form Verification', (
     });
     await waitFor(() => expect(screen.getByDisplayValue('Antibiotic capsules')).toBeTruthy());
 
-    // 2. Fill MRP
+    // 2. Fill required Salt, Strength, Manufacturer & MRP (FORM-001: no unsafe create defaults)
     await act(async () => {
+      fireEvent.changeText(screen.getByTestId('select-salt-0'), 'Paracetamol');
+      fireEvent.changeText(screen.getByTestId('input-salt-amount-0'), '500');
+      fireEvent.changeText(screen.getByTestId('select-manufacturer'), 'Acme Pharma Ltd.');
       fireEvent.changeText(screen.getByTestId('input-mrp'), '75.00');
     });
     await waitFor(() => expect(screen.getByDisplayValue('75.00')).toBeTruthy());
@@ -357,8 +360,11 @@ describe('AddMedicineScreen - Cloudflare R2 Image Upload & Form Verification', (
     });
     await waitFor(() => expect(screen.getByDisplayValue('Paracetamol & Caffeine Extra')).toBeTruthy());
 
-    // 3. Fill MRP
+    // 3. Fill required Salt, Strength, Manufacturer & MRP
     await act(async () => {
+      fireEvent.changeText(screen.getByTestId('select-salt-0'), 'Paracetamol');
+      fireEvent.changeText(screen.getByTestId('input-salt-amount-0'), '500');
+      fireEvent.changeText(screen.getByTestId('select-manufacturer'), 'Acme Pharma Ltd.');
       fireEvent.changeText(screen.getByTestId('input-mrp'), '120.00');
     });
     await waitFor(() => expect(screen.getByDisplayValue('120.00')).toBeTruthy());
@@ -440,6 +446,9 @@ describe('AddMedicineScreen - Cloudflare R2 Image Upload & Form Verification', (
     await waitFor(() => expect(screen.getByDisplayValue('Failed Upload Medicine')).toBeTruthy());
 
     await act(async () => {
+      fireEvent.changeText(screen.getByTestId('select-salt-0'), 'Paracetamol');
+      fireEvent.changeText(screen.getByTestId('input-salt-amount-0'), '500');
+      fireEvent.changeText(screen.getByTestId('select-manufacturer'), 'Acme Pharma Ltd.');
       fireEvent.changeText(screen.getByTestId('input-mrp'), '100');
     });
     await waitFor(() => expect(screen.getByDisplayValue('100')).toBeTruthy());
@@ -497,6 +506,9 @@ describe('AddMedicineScreen - Cloudflare R2 Image Upload & Form Verification', (
     await waitFor(() => expect(screen.getByDisplayValue('Orphaned Image Medicine')).toBeTruthy());
 
     await act(async () => {
+      fireEvent.changeText(screen.getByTestId('select-salt-0'), 'Paracetamol');
+      fireEvent.changeText(screen.getByTestId('input-salt-amount-0'), '500');
+      fireEvent.changeText(screen.getByTestId('select-manufacturer'), 'Acme Pharma Ltd.');
       fireEvent.changeText(screen.getByTestId('input-mrp'), '100');
     });
     await waitFor(() => expect(screen.getByDisplayValue('100')).toBeTruthy());
@@ -809,11 +821,12 @@ describe('AddMedicineScreen - Cloudflare R2 Image Upload & Form Verification', (
 
     await waitFor(() => expect(screen.getByTestId('input-expiry-date')).toBeTruthy());
 
-    // 1. Fill basic fields (explicit batch number required when setting expiry date — no fabricated BATCH-2026-001)
-    await waitFor(() => expect(screen.getByDisplayValue('Acme Pharma Ltd.')).toBeTruthy());
-
+    // 1. Fill required fields (explicit batch number, salt, strength, manufacturer — no fabricated defaults)
     await act(async () => {
       fireEvent.changeText(screen.getByTestId('input-medicine-name'), 'Batch Date Tested Medicine');
+      fireEvent.changeText(screen.getByTestId('select-salt-0'), 'Paracetamol');
+      fireEvent.changeText(screen.getByTestId('input-salt-amount-0'), '500');
+      fireEvent.changeText(screen.getByTestId('select-manufacturer'), 'Acme Pharma Ltd.');
       fireEvent.changeText(screen.getByTestId('input-batch-number'), 'BATCH-MAY-01');
       fireEvent.changeText(screen.getByTestId('input-mrp'), '200.00');
     });
@@ -907,6 +920,9 @@ describe('AddMedicineScreen - Cloudflare R2 Image Upload & Form Verification', (
 
     await act(async () => {
       fireEvent.changeText(screen.getByTestId('input-medicine-name'), 'Deal Medicine');
+      fireEvent.changeText(screen.getByTestId('select-salt-0'), 'Paracetamol');
+      fireEvent.changeText(screen.getByTestId('input-salt-amount-0'), '500');
+      fireEvent.changeText(screen.getByTestId('select-manufacturer'), 'Acme Pharma Ltd.');
       fireEvent.changeText(screen.getByTestId('input-mrp'), '180.00');
     });
 

@@ -54,6 +54,8 @@ export interface MedicineDraft {
     name: string;
     amount: string;
     unit: string;
+    perAmount?: number | null;
+    perUnit?: string | null;
   }>;
   packQuantity: string;
   packUnit: string | null;
@@ -76,6 +78,10 @@ export interface MedicineDraft {
   scheme: string;
   privateNotes: string;
   isOcrOriginated?: boolean;
+  ocrRouteOfAdministration?: string | null;
+  ocrConcentrationBasis?: string | null;
+  fieldProvenance?: Record<string, string>;
+  invoicePrefillSessionId?: string | null;
   savedAt: string;
 }
 

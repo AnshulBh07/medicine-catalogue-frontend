@@ -6,15 +6,20 @@ import type {
 } from '../types/medicineResearch';
 import { apiClient } from './api-client';
 
+export const MEDICINE_RESEARCH_TIMEOUT_MS = 60_000;
+
 export const medicineResearchService = {
   async lookupMedicineInfo(
     payload: MedicineResearchRequestPayload,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<MedicineResearchApiResponse> {
     return apiClient.post<MedicineResearchApiResponse>(
       '/medicine-research/lookup',
       payload,
-      { signal: options?.signal },
+      {
+        signal: options?.signal,
+        timeoutMs: options?.timeoutMs ?? MEDICINE_RESEARCH_TIMEOUT_MS,
+      },
     );
   },
 };

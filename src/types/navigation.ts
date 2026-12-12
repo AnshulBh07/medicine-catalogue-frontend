@@ -24,8 +24,12 @@ export type RootStackParamList = {
         invoicePrefillSessionId?: string;
       }
     | undefined;
-  OcrReview: { sessionId: string; returnDealParams?: boolean };
-  EditMedicine: { id: string };
+  OcrReview: {
+    sessionId: string;
+    returnDealParams?: boolean;
+    invoicePrefillSessionId?: string;
+  };
+  EditMedicine: { id: string; invoicePrefillSessionId?: string };
   MRs: undefined;
   MrDetails: { id: string };
   AddMr: { returnDealParams?: boolean } | undefined;
@@ -41,7 +45,15 @@ export type RootStackParamList = {
   AddUser: undefined;
   EditUser: { id: string };
   CommercialDetails: undefined;
-  PurchaseInvoice: undefined;
+  PurchaseInvoice:
+    | {
+        importForMedicineForm?: {
+          mode: 'create' | 'edit';
+          medicineId?: string;
+          medicineName?: string;
+        };
+      }
+    | undefined;
   AttendanceDashboard: undefined;
   AttendanceCalendar: { userId?: string; year?: number; month?: number } | undefined;
   EditAttendance: {

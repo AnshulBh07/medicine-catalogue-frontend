@@ -11,6 +11,8 @@ import type {
 import { isValidIsoCalendarDate, parseStrictDecimal } from '../utils/validation.utils';
 import { apiClient } from './api-client';
 
+export const PURCHASE_INVOICE_EXTRACT_TIMEOUT_MS = 60_000;
+
 export interface InvoiceImageSelection {
   uri: string;
   base64?: string | null;
@@ -129,7 +131,14 @@ export function buildInitialInvoiceReviewDraft(
       scheme: item.calculated.derivedScheme ?? '',
       mrp: item.printed.mrp.value !== null ? String(item.printed.mrp.value) : '',
       purchaseRate:
-        item.printed.purchaseRate.value !== null ? String(item.printed.purchaseRate.value) : '',
+        item.printed.purchaseRate.value !== null
+          ? String(item.printed.purchaseRate.value)
+          : item.calculated.effectivePurchaseRate !== null &&
+              item.calculated.effectivePurchaseRate !== undefined
+            ? String(item.calculated.effectivePurchaseRate)
+            : item.printed.ptr.value !== null
+              ? String(item.printed.ptr.value)
+              : '',
       discountPercent:
         item.printed.discountPercent.value !== null
           ? String(item.printed.discountPercent.value)
@@ -285,11 +294,57 @@ export function buildConfirmPurchaseInvoicePayload(
   };
 }
 
+export interface InvoiceLineSelectionSummary {
+  totalLines: number;
+  includedMatchedCount: number;
+  includedUnmatchedCount: number;
+  excludedCount: number;
+}
+
+export function summarizeInvoiceLineSelection(
+  draft: EditableInvoiceReviewDraft,
+): InvoiceLineSelectionSummary {
+  let includedMatchedCount = 0;
+  let includedUnmatchedCount = 0;
+  let excludedCount = 0;
+  for (const line of draft.lines) {
+    if (!line.includeInSave) {
+      excludedCount += 1;
+    } else if (line.selectedMedicineId) {
+      includedMatchedCount += 1;
+    } else {
+      includedUnmatchedCount += 1;
+    }
+  }
+  return {
+    totalLines: draft.lines.length,
+    includedMatchedCount,
+    includedUnmatchedCount,
+    excludedCount,
+  };
+}
+
+/**
+ * Returns a new draft where unmatched lines are marked excluded (`includeInSave: false`)
+ * so the pharmacist can confirm valid matched lines without silently discarding unmatched lines
+ * from the review UI (they remain visible and pending).
+ */
+export function buildMatchedOnlyDraftForConfirmation(
+  draft: EditableInvoiceReviewDraft,
+): EditableInvoiceReviewDraft {
+  return {
+    ...draft,
+    lines: draft.lines.map((line) =>
+      line.selectedMedicineId ? line : { ...line, includeInSave: false },
+    ),
+  };
+}
+
 export const purchaseInvoiceService = {
   async extractInvoice(
     images: readonly InvoiceImageSelection[],
     consentGranted: boolean,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<PurchaseInvoiceExtractionResponse> {
     if (!consentGranted) {
       throw new Error(
@@ -303,7 +358,10 @@ export const purchaseInvoiceService = {
         consentGranted: true,
         images: encodedImages,
       },
-      { signal: options?.signal },
+      {
+        signal: options?.signal,
+        timeoutMs: options?.timeoutMs ?? PURCHASE_INVOICE_EXTRACT_TIMEOUT_MS,
+      },
     );
   },
 

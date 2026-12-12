@@ -565,9 +565,24 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
                       <Text style={styles.batchHistoryCount}>({batches.length} Batches)</Text>
                     </View>
 
-                    {batches.map((b, idx) => {
+                    {batches.map((b) => {
                       const comm = b.commercialDetails;
-                      const isLatest = idx === 0;
+                      const isLatest = details?.batchId
+                        ? b.id === details.batchId
+                        : b.id ===
+                          batches.reduce((best, cur) => {
+                            const bestTs = best.commercialDetails?.updatedAt
+                              ? new Date(best.commercialDetails.updatedAt).getTime()
+                              : best.createdAt
+                                ? new Date(best.createdAt).getTime()
+                                : 0;
+                            const curTs = cur.commercialDetails?.updatedAt
+                              ? new Date(cur.commercialDetails.updatedAt).getTime()
+                              : cur.createdAt
+                                ? new Date(cur.createdAt).getTime()
+                                : 0;
+                            return curTs > bestTs ? cur : best;
+                          }, batches[0]!).id;
                       return (
                         <Card key={b.id} style={[styles.batchCard, isLatest && styles.latestBatchCard]}>
                           <View style={styles.batchCardTop}>

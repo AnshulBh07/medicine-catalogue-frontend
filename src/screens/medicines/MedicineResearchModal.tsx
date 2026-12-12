@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Linking,
   Modal,
@@ -187,6 +187,16 @@ function dedupeCitations(list: GroundedSourceCitation[]): GroundedSourceCitation
   });
 }
 
+const ALLOWED_AGE_GROUP_OPTIONS = [
+  'Adults',
+  'Adults and children over 12',
+  'Adults and children over 6',
+  'Children',
+  'Pediatric',
+  'Elderly',
+  'All Ages',
+] as const;
+
 export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
   visible,
   identityPayload,
@@ -204,56 +214,90 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
   const [editedValues, setEditedValues] = useState<
     Partial<Record<Exclude<ResearchApplicableFormField, 'prescriptionRequired'>, string>>
   >({});
+  const autoStartedForOpenRef = useRef(false);
+
+  const hasConfirmedComposition = Boolean(
+    identityPayload.salts && identityPayload.salts.some((s) => s.name.trim().length > 0),
+  );
+  const hasQueryableIdentity = Boolean(
+    identityPayload.brandName?.trim() || hasConfirmedComposition,
+  );
+
+  const handleRunResearch = useCallback(
+    async (options?: { bypassCache?: boolean }) => {
+      if (!hasQueryableIdentity) return;
+      setError(null);
+      setIsLoading(true);
+      setAcceptedFields({});
+      try {
+        const response = await medicineResearchService.lookupMedicineInfo({
+          ...identityPayload,
+          ...(options?.bypassCache ? { bypassCache: true } : {}),
+        });
+        setResult(response);
+        const proposals = response.research.formProposals;
+        setEditedValues({
+          shortDescription: proposals.shortDescription ?? '',
+          uses: proposals.uses ?? '',
+          recommendedAgeGroup: proposals.recommendedAgeGroup ?? '',
+          directions: proposals.directions ?? '',
+          warnings: proposals.warnings ?? '',
+          storageInstructions: proposals.storageInstructions ?? '',
+        });
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to retrieve grounded medicine reference information.',
+        );
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [hasQueryableIdentity, identityPayload],
+  );
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      autoStartedForOpenRef.current = false;
+      return;
+    }
     setError(null);
     setResult(null);
     setAcceptedFields({});
     setEditedValues({});
-  }, [visible]);
-
-  const hasQueryableIdentity = Boolean(
-    identityPayload.brandName?.trim() ||
-      (identityPayload.salts && identityPayload.salts.some((s) => s.name.trim().length > 0)),
-  );
-
-  const handleRunResearch = async (options?: { bypassCache?: boolean }) => {
-    if (!hasQueryableIdentity || isLoading) return;
-    setError(null);
-    setIsLoading(true);
-    setAcceptedFields({});
-    try {
-      const response = await medicineResearchService.lookupMedicineInfo({
-        ...identityPayload,
-        ...(options?.bypassCache ? { bypassCache: true } : {}),
-      });
-      setResult(response);
-      const proposals = response.research.formProposals;
-      setEditedValues({
-        shortDescription: proposals.shortDescription ?? '',
-        uses: proposals.uses ?? '',
-        recommendedAgeGroup: proposals.recommendedAgeGroup ?? '',
-        directions: proposals.directions ?? '',
-        warnings: proposals.warnings ?? '',
-        storageInstructions: proposals.storageInstructions ?? '',
-      });
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to retrieve grounded medicine reference information.',
-      );
-    } finally {
-      setIsLoading(false);
+    // Automatically start research on modal open ONLY when a confirmed composition (salts) is present
+    if (hasConfirmedComposition && !autoStartedForOpenRef.current) {
+      autoStartedForOpenRef.current = true;
+      void handleRunResearch();
     }
-  };
+  }, [visible, hasConfirmedComposition, handleRunResearch]);
 
   const toggleAccept = (field: ResearchApplicableFormField) => {
     setAcceptedFields((prev) => ({
       ...prev,
       [field]: !prev[field],
     }));
+  };
+
+  const populatedFieldKeys = result
+    ? REVIEW_ROWS.filter((row) => {
+        if (row.key === 'prescriptionRequired') {
+          return result.research.formProposals.prescriptionRequired !== null;
+        }
+        const val =
+          editedValues[row.key as Exclude<ResearchApplicableFormField, 'prescriptionRequired'>] ?? '';
+        return val.trim().length > 0;
+      }).map((row) => row.key)
+    : [];
+
+  const handleAcceptAllPopulated = () => {
+    if (populatedFieldKeys.length === 0) return;
+    const next: Partial<Record<ResearchApplicableFormField, boolean>> = {};
+    for (const key of populatedFieldKeys) {
+      next[key] = true;
+    }
+    setAcceptedFields(next);
   };
 
   const acceptedCount = Object.values(acceptedFields).filter(Boolean).length;
@@ -460,10 +504,24 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
                   </View>
                 ) : null}
 
-                {/* Review Each Proposed Field Individually */}
-                <Text style={styles.sectionHeading}>
-                  Review Proposed Fields (Accept Individually)
-                </Text>
+                {/* Review Each Proposed Field Individually or Accept All Populated */}
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionHeading}>
+                    Review Proposed Fields
+                  </Text>
+                  {populatedFieldKeys.length > 0 ? (
+                    <TouchableOpacity
+                      onPress={handleAcceptAllPopulated}
+                      testID="btn-accept-all-research"
+                      style={[styles.toggleBtn, styles.toggleBtnAccepted]}
+                    >
+                      <Icon name="checkmark-circle" size={14} color="#15803D" />
+                      <Text style={[styles.toggleBtnText, { color: '#15803D' }]}>
+                        Accept All Populated ({populatedFieldKeys.length})
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
 
                 {REVIEW_ROWS.map((row) => {
                   const status = row.getStatus(result.research);
@@ -505,6 +563,39 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
                         <Text style={styles.bodyText}>
                           Proposed: {proposedRx ? 'Rx (Prescription Required)' : 'OTC (Over-the-Counter)'}
                         </Text>
+                      ) : row.key === 'recommendedAgeGroup' ? (
+                        <View style={{ gap: 6 }}>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                            {ALLOWED_AGE_GROUP_OPTIONS.map((opt) => {
+                              const isSelected = textVal === opt;
+                              return (
+                                <TouchableOpacity
+                                  key={opt}
+                                  onPress={() =>
+                                    setEditedValues((prev) => ({
+                                      ...prev,
+                                      recommendedAgeGroup: opt,
+                                    }))
+                                  }
+                                  testID={`research-age-option-${opt}`}
+                                  style={[
+                                    styles.toggleBtn,
+                                    isSelected ? styles.toggleBtnAccepted : styles.toggleBtnRejected,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.toggleBtnText,
+                                      isSelected && { color: '#15803D' },
+                                    ]}
+                                  >
+                                    {opt}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        </View>
                       ) : (
                         <TextInput
                           value={textVal}

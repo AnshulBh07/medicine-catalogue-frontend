@@ -553,6 +553,9 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
         navigation.navigate('AddMedicine', {
           ocrReviewSessionId: activeSessionId,
           ...(routeParams?.returnDealParams ? { returnDealParams: true } : {}),
+          ...(routeParams?.invoicePrefillSessionId
+            ? { invoicePrefillSessionId: routeParams.invoicePrefillSessionId }
+            : {}),
         });
       }
     } catch (err) {

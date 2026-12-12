@@ -95,11 +95,23 @@ export interface ValidatedInvoiceLineItem {
   lineIndex: number;
   printed: InvoicePrintedLineItem;
   calculated: {
+    effectivePurchaseRate?: number | null;
+    effectivePurchaseRateSource?:
+      | 'PRINTED_PURCHASE_RATE'
+      | 'PRINTED_PTR'
+      | 'PRINTED_RATE_AFTER_DISCOUNT'
+      | 'NONE';
     effectiveGstPercent: number | null;
-    effectiveGstSource: 'PRINTED_GST' | 'CALCULATED_SGST_PLUS_CGST' | 'PRINTED_IGST' | 'NONE';
+    effectiveGstSource:
+      | 'PRINTED_GST'
+      | 'CALCULATED_SGST_PLUS_CGST'
+      | 'PRINTED_IGST'
+      | 'CALCULATED_FROM_GST_AMOUNT'
+      | 'NONE';
     effectiveDiscountPercent?: number | null;
     effectiveDiscountSource?:
       | 'PRINTED_LINE_DISCOUNT'
+      | 'CALCULATED_FROM_LINE_DISCOUNT_AMOUNT'
       | 'CALCULATED_FROM_HEADER_DISCOUNT'
       | 'NONE';
     derivedScheme: string | null;

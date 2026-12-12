@@ -28,6 +28,7 @@ import {
 import {
   getInvoiceFormPrefillSession,
   markInvoiceFormPrefillSessionApplied,
+  recordInvoicePrefillMedicineCreated,
 } from '../../services/invoiceToFormSessionStore';
 import {
   isValidIsoCalendarDate,
@@ -188,6 +189,44 @@ function formatCommercialSchemeForForm(scheme: unknown): string | null {
   return null;
 }
 
+/**
+ * Serializes the MedicineForm scheme input back to the structured JSON format
+ * `{ description, buy?, free? }`, preserving existing numeric `buy` and `free`
+ * quantities whenever the description still matches or can be parsed cleanly.
+ */
+function buildSchemePayloadForSave(
+  schemeText: string,
+  existingScheme: unknown,
+): { description: string; buy?: number; free?: number } | null {
+  const trimmed = schemeText.trim();
+  if (!trimmed) return null;
+
+  const plusMatch = trimmed.match(/(\d+(?:\.\d+)?)\s*\+\s*(\d+(?:\.\d+)?)/);
+  if (plusMatch?.[1] && plusMatch?.[2]) {
+    const buy = Number(plusMatch[1]);
+    const free = Number(plusMatch[2]);
+    if (Number.isFinite(buy) && buy > 0 && Number.isFinite(free) && free >= 0) {
+      return { description: trimmed, buy, free };
+    }
+  }
+
+  if (existingScheme && typeof existingScheme === 'object') {
+    const rec = existingScheme as Record<string, unknown>;
+    const existingFormatted = formatCommercialSchemeForForm(existingScheme);
+    const buy = typeof rec.buy === 'number' && Number.isFinite(rec.buy) && rec.buy > 0 ? rec.buy : undefined;
+    const free = typeof rec.free === 'number' && Number.isFinite(rec.free) && rec.free >= 0 ? rec.free : undefined;
+    if (existingFormatted === trimmed && (buy !== undefined || free !== undefined)) {
+      return {
+        description: trimmed,
+        ...(buy !== undefined ? { buy } : {}),
+        ...(free !== undefined ? { free } : {}),
+      };
+    }
+  }
+
+  return { description: trimmed };
+}
+
 export type { SelectedMedicineImage };
 
 export interface MedicineFormProps {
@@ -258,6 +297,12 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   const [expiryDate, setExpiryDate] = useState('');
 
   // Commercial Details State
+  const [activeCommercialBatchId, setActiveCommercialBatchId] = useState<string | null>(null);
+  const [activeCommercialBatchNumber, setActiveCommercialBatchNumber] = useState<string | null>(null);
+  const [commercialLoadError, setCommercialLoadError] = useState<string | null>(null);
+  const loadedSchemeObjectRef = useRef<unknown>(null);
+  const hasAppliedInvoicePrefillRef = useRef(false);
+  const activeInvoicePrefillIdRef = useRef<string | null>(invoicePrefillSessionId ?? null);
   const [mrp, setMrp] = useState('');
   const [purchaseRate, setPurchaseRate] = useState('');
   const [discountPercent, setDiscountPercent] = useState('');
@@ -386,6 +431,36 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         if (draft.gstPercent) setGstPercent(draft.gstPercent);
         if (draft.scheme) setScheme(draft.scheme);
         if (draft.privateNotes) setPrivateNotes(draft.privateNotes);
+        if (draft.ocrRouteOfAdministration) {
+          setOcrRouteOfAdministration(draft.ocrRouteOfAdministration);
+        }
+        if (draft.ocrConcentrationBasis) {
+          setOcrConcentrationBasis(draft.ocrConcentrationBasis);
+        }
+        if (draft.invoicePrefillSessionId) {
+          activeInvoicePrefillIdRef.current = draft.invoicePrefillSessionId;
+          hasAppliedInvoicePrefillRef.current = true;
+        }
+        if (draft.fieldProvenance && typeof draft.fieldProvenance === 'object') {
+          const restoredProv: Record<string, FieldProvenanceEntry> = {};
+          for (const [k, label] of Object.entries(draft.fieldProvenance)) {
+            if (typeof label === 'string' && label.trim()) {
+              restoredProv[k] = {
+                source: label.includes('Invoice')
+                  ? 'INVOICE'
+                  : label.includes('Research')
+                    ? 'RESEARCH'
+                    : label.includes('OCR')
+                      ? 'OCR'
+                      : 'MANUAL',
+                label,
+              };
+            }
+          }
+          if (Object.keys(restoredProv).length > 0) {
+            setFieldProvenance((prev) => ({ ...prev, ...restoredProv }));
+          }
+        }
 
         if (draft.selectedImage && draft.selectedImage.uri) {
           setSelectedImage(draft.selectedImage);
@@ -532,6 +607,12 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       scheme,
       privateNotes,
       isOcrOriginated: Boolean(activeOcrSessionId || ocrReviewSessionId || isOcrOriginatedDraft),
+      ocrRouteOfAdministration,
+      ocrConcentrationBasis,
+      invoicePrefillSessionId: activeInvoicePrefillIdRef.current,
+      fieldProvenance: Object.fromEntries(
+        Object.entries(fieldProvenance).map(([k, v]) => [k, v.label]),
+      ),
       savedAt: new Date().toISOString(),
     };
 
@@ -545,6 +626,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     activeOcrSessionId,
     ocrReviewSessionId,
     isOcrOriginatedDraft,
+    ocrRouteOfAdministration,
+    ocrConcentrationBasis,
+    fieldProvenance,
     name,
     form,
     shortDescription,
@@ -613,11 +697,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     setBarcode('');
     setSelectedImage(null);
     setExistingImageUrl(null);
-    setSaltRows([
-      salts[0]
-        ? { id: 'salt-row-1', saltId: salts[0].id, name: salts[0].name, amount: '500', unit: 'MG' }
-        : createEmptySaltRow('salt-row-1'),
-    ]);
+    setSaltRows([createEmptySaltRow('salt-row-1')]);
     setPackQuantity('10');
     setPackUnit('TABLET');
     setUses('');
@@ -626,8 +706,12 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     setWarnings('');
     setStorageInstructions('');
     setPrescriptionRequired(false);
-    setManufacturerName(manufacturers[0]?.name || '');
-    setManufacturerId(manufacturers[0]?.id || null);
+    setManufacturerName('');
+    setManufacturerId(null);
+    setOcrRouteOfAdministration(null);
+    setOcrConcentrationBasis(null);
+    activeInvoicePrefillIdRef.current = null;
+    hasAppliedInvoicePrefillRef.current = false;
     setMrId(null);
     setBatchNumber('');
     setManufacturingDate('');
@@ -767,10 +851,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         const loadedMfgs = mfgRes.value.manufacturers;
         setManufacturers(loadedMfgs);
         setMfgRecommendations(loadedMfgs);
-        if (isCreatePristine) {
-          setManufacturerName((prev) => (prev.trim() ? prev : loadedMfgs[0].name));
-          setManufacturerId((prev) => (prev ? prev : loadedMfgs[0].id));
-        } else {
+        if (!isCreatePristine) {
           // Reconcile any OCR/draft manufacturer name that lacks a real server ID
           setManufacturerName((currentName) => {
             if (currentName.trim()) {
@@ -791,15 +872,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       if (saltRes.status === 'fulfilled' && Array.isArray(saltRes.value?.salts) && saltRes.value.salts.length > 0) {
         const loadedSalts = saltRes.value.salts;
         setSalts(loadedSalts);
-        if (isCreatePristine) {
-          setSaltRows((prev) => {
-            const hasExistingInput = prev.some((r) => r.name.trim() || r.amount.trim());
-            if (hasExistingInput) return prev;
-            return [
-              { id: 'salt-row-1', saltId: loadedSalts[0].id, name: loadedSalts[0].name, amount: '500', unit: 'MG' },
-            ];
-          });
-        } else {
+        if (!isCreatePristine) {
           // Reconcile any OCR/draft salt rows that lack a real server saltId
           setSaltRows((prev) =>
             prev.map((row) => {
@@ -876,6 +949,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           if (isMountedRef.current && commRes && commRes.commercialDetails) {
             const cd = commRes.commercialDetails;
             commercialDetailsLoadedRef.current = true;
+            setCommercialLoadError(null);
+            setActiveCommercialBatchId(cd.batchId ?? cd.batch?.id ?? null);
+            setActiveCommercialBatchNumber(cd.batch?.batchNumber ?? null);
+            loadedSchemeObjectRef.current = cd.scheme ?? null;
             const batchProv: Record<string, FieldProvenanceEntry> = {};
             if (cd.purchaseRate !== undefined && cd.purchaseRate !== null) {
               setPurchaseRate(String(cd.purchaseRate));
@@ -906,9 +983,20 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               setFieldProvenance((prev) => ({ ...prev, ...batchProv }));
             }
           }
-        } catch {
-          // Commercial details may be missing (404) or transiently unreachable;
-          // commercialDetailsLoadedRef stays false so edit PATCH will NOT overwrite existing values with 0/null.
+        } catch (commErr: unknown) {
+          const isNotFound =
+            (commErr instanceof ApiError && commErr.statusCode === 404) ||
+            (typeof commErr === 'object' &&
+              commErr !== null &&
+              'statusCode' in commErr &&
+              (commErr as { statusCode?: number }).statusCode === 404);
+          if (!isNotFound && isMountedRef.current) {
+            const msg =
+              commErr instanceof Error && commErr.message
+                ? commErr.message
+                : 'Failed to load commercial details for this medicine.';
+            setCommercialLoadError(msg);
+          }
         }
       }
     } catch (err) {
@@ -980,7 +1068,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   };
 
   const handleSelectSaltRecommendation = (index: number, item: { id: string; name: string }) => {
-    markDirty();
+    recordManualEdit('salts');
     setSaltRows((prev) => {
       const updated = [...prev];
       updated[index] = { ...updated[index], name: item.name, saltId: item.id };
@@ -1010,7 +1098,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   };
 
   const handleUpdateSaltUnit = (index: number, unit: CompositionSaltUnit) => {
-    markDirty();
+    recordManualEdit('salts');
     setSaltRows((prev) => {
       const updated = [...prev];
       updated[index] = { ...updated[index], unit };
@@ -1033,7 +1121,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   };
 
   const handleSelectManufacturerRecommendation = (item: { id: string; name: string }) => {
-    markDirty();
+    recordManualEdit('manufacturer');
     setManufacturerName(item.name);
     setManufacturerId(item.id);
     if (fieldErrors.manufacturer) {
@@ -1398,9 +1486,11 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       setActiveOcrSessionId(sessionId);
       activeOcrSessionIdRef.current = sessionId;
       setShowScannerModal(false);
+      const preservedInvoiceId = invoicePrefillSessionId ?? activeInvoicePrefillIdRef.current ?? undefined;
       navigation.navigate('OcrReview', {
         sessionId,
         ...(returnDealParams ? { returnDealParams: true } : {}),
+        ...(preservedInvoiceId ? { invoicePrefillSessionId: preservedInvoiceId } : {}),
       });
     } catch (err) {
       if (
@@ -1479,25 +1569,37 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           setPackUnit((prev) => (prev === 'TABLET' ? null : prev));
         }
       }
-      if (!manual.has('manufacturer')) {
-        setManufacturerName(mapped.manufacturerName ?? '');
+      if (!manual.has('manufacturer') && mapped.manufacturerName) {
+        setManufacturerName(mapped.manufacturerName);
         setManufacturerId(mapped.manufacturerId ?? null);
-        if (mapped.manufacturerName) nextProv.manufacturer = ocrEntry;
+        nextProv.manufacturer = ocrEntry;
       }
+      const hasInvoiceContext = Boolean(
+        invoicePrefillSessionId || activeInvoicePrefillIdRef.current || hasAppliedInvoicePrefillRef.current,
+      );
       if (!manual.has('batchNumber')) {
-        setBatchNumber((prev) => mapped.batchNumber ?? (invoicePrefillSessionId ? prev : ''));
+        setBatchNumber((prev) => {
+          if (mapped.batchNumber) return mapped.batchNumber;
+          return hasInvoiceContext || prev.trim() ? prev : '';
+        });
         if (mapped.batchNumber) nextProv.batchNumber = ocrEntry;
       }
-      if (!manual.has('manufacturingDate')) {
-        setManufacturingDate(mapped.manufacturingDate ?? '');
-        if (mapped.manufacturingDate) nextProv.manufacturingDate = ocrEntry;
+      if (!manual.has('manufacturingDate') && mapped.manufacturingDate) {
+        setManufacturingDate(mapped.manufacturingDate);
+        nextProv.manufacturingDate = ocrEntry;
       }
       if (!manual.has('expiryDate')) {
-        setExpiryDate((prev) => mapped.expiryDate ?? (invoicePrefillSessionId ? prev : ''));
+        setExpiryDate((prev) => {
+          if (mapped.expiryDate) return mapped.expiryDate;
+          return hasInvoiceContext || prev.trim() ? prev : '';
+        });
         if (mapped.expiryDate) nextProv.expiryDate = ocrEntry;
       }
       if (isAdmin && !manual.has('mrp')) {
-        setMrp((prev) => mapped.mrp ?? (invoicePrefillSessionId ? prev : ''));
+        setMrp((prev) => {
+          if (mapped.mrp) return mapped.mrp;
+          return hasInvoiceContext || prev.trim() ? prev : '';
+        });
         if (mapped.mrp) nextProv.mrp = ocrEntry;
       }
 
@@ -1507,7 +1609,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         nextProv.shortDescription = ocrEntry;
       }
       if (mapped.storageInstructions && !manual.has('storageInstructions')) {
-        setStorageInstructions(mapped.storageInstructions);
+        setStorageInstructions((prev) => (prev.trim() ? prev : mapped.storageInstructions!));
         nextProv.storageInstructions = ocrEntry;
       }
       if (mapped.prescriptionRequired !== undefined && !manual.has('prescriptionRequired')) {
@@ -1563,12 +1665,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     [mode, salts, manufacturers, isAdmin, invoicePrefillSessionId],
   );
 
-  // Apply Purchase Invoice commercial & batch prefill when creating a new medicine from an invoice line
+  // Apply Purchase Invoice commercial & batch prefill (supports both Create mode handoff and Edit mode import)
   const applyInvoicePrefillSession = useCallback(
     (prefillId: string | null | undefined) => {
-      if (mode !== 'create' || !prefillId) return;
+      if (!prefillId) return;
       const session = getInvoiceFormPrefillSession(prefillId);
       if (!session || session.lastAppliedAt) return;
+
+      activeInvoicePrefillIdRef.current = prefillId;
+      hasAppliedInvoicePrefillRef.current = true;
 
       const manual = manuallyEditedFieldsRef.current;
       const invEntry: FieldProvenanceEntry = {
@@ -1580,35 +1685,37 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       const nextProv: Record<string, FieldProvenanceEntry> = {};
       const appliedLabels: string[] = [];
 
-      if (session.medicineName && !manual.has('name')) {
-        setName((prev) => (prev.trim() ? prev : session.medicineName));
-        nextProv.name = invEntry;
-        appliedLabels.push('Medicine Name');
-      }
-      if (session.form && !manual.has('form')) {
-        setForm(session.form);
-        nextProv.form = invEntry;
-        appliedLabels.push('Dosage Form');
-      }
-      if (session.packQuantity && !manual.has('packQuantity')) {
-        setPackQuantity(session.packQuantity);
-        nextProv.packQuantity = invEntry;
-        appliedLabels.push('Pack Quantity');
-      }
-      if (session.packUnit && !manual.has('packUnit')) {
-        setPackUnit(session.packUnit);
-        nextProv.packUnit = invEntry;
-        appliedLabels.push('Pack Unit');
-      }
-      if (session.batchNumber && !manual.has('batchNumber')) {
-        setBatchNumber(session.batchNumber);
-        nextProv.batchNumber = invEntry;
-        appliedLabels.push('Batch');
-      }
-      if (session.expiryDate && !manual.has('expiryDate')) {
-        setExpiryDate(session.expiryDate);
-        nextProv.expiryDate = invEntry;
-        appliedLabels.push('Expiry');
+      if (mode === 'create') {
+        if (session.medicineName && !manual.has('name')) {
+          setName((prev) => (prev.trim() ? prev : session.medicineName));
+          nextProv.name = invEntry;
+          appliedLabels.push('Medicine Name');
+        }
+        if (session.form && !manual.has('form')) {
+          setForm(session.form);
+          nextProv.form = invEntry;
+          appliedLabels.push('Dosage Form');
+        }
+        if (session.packQuantity && !manual.has('packQuantity')) {
+          setPackQuantity(session.packQuantity);
+          nextProv.packQuantity = invEntry;
+          appliedLabels.push('Pack Quantity');
+        }
+        if (session.packUnit && !manual.has('packUnit')) {
+          setPackUnit(session.packUnit);
+          nextProv.packUnit = invEntry;
+          appliedLabels.push('Pack Unit');
+        }
+        if (session.batchNumber && !manual.has('batchNumber')) {
+          setBatchNumber(session.batchNumber);
+          nextProv.batchNumber = invEntry;
+          appliedLabels.push('Batch');
+        }
+        if (session.expiryDate && !manual.has('expiryDate')) {
+          setExpiryDate(session.expiryDate);
+          nextProv.expiryDate = invEntry;
+          appliedLabels.push('Expiry');
+        }
       }
       if (isAdmin) {
         if (session.mrp && !manual.has('mrp')) {
@@ -1701,6 +1808,10 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             }
             const cd = commRes.commercialDetails;
             commercialDetailsLoadedRef.current = true;
+            setCommercialLoadError(null);
+            setActiveCommercialBatchId(cd.batchId ?? cd.batch?.id ?? null);
+            setActiveCommercialBatchNumber(cd.batch?.batchNumber ?? null);
+            loadedSchemeObjectRef.current = cd.scheme ?? null;
             const batchProv: Record<string, FieldProvenanceEntry> = {};
             if (cd.purchaseRate !== undefined && cd.purchaseRate !== null) {
               setPurchaseRate(String(cd.purchaseRate));
@@ -1761,36 +1872,43 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
     if (patch.shortDescription !== undefined && patch.shortDescription.trim()) {
       setShortDescription(patch.shortDescription);
+      manuallyEditedFieldsRef.current.add('shortDescription');
       nextProv.shortDescription = researchEntry;
       appliedLabels.push('Short Description');
     }
     if (patch.uses !== undefined && patch.uses.trim()) {
       setUses(patch.uses);
+      manuallyEditedFieldsRef.current.add('uses');
       nextProv.uses = researchEntry;
       appliedLabels.push('Uses');
     }
     if (patch.recommendedAgeGroup !== undefined && patch.recommendedAgeGroup.trim()) {
       setRecommendedAgeGroup(patch.recommendedAgeGroup);
+      manuallyEditedFieldsRef.current.add('recommendedAgeGroup');
       nextProv.recommendedAgeGroup = researchEntry;
       appliedLabels.push('Age Group');
     }
     if (patch.directions !== undefined && patch.directions.trim()) {
       setDirections(patch.directions);
+      manuallyEditedFieldsRef.current.add('directions');
       nextProv.directions = researchEntry;
       appliedLabels.push('Directions');
     }
     if (patch.warnings !== undefined && patch.warnings.trim()) {
       setWarnings(patch.warnings);
+      manuallyEditedFieldsRef.current.add('warnings');
       nextProv.warnings = researchEntry;
       appliedLabels.push('Warnings');
     }
     if (patch.storageInstructions !== undefined && patch.storageInstructions.trim()) {
       setStorageInstructions(patch.storageInstructions);
+      manuallyEditedFieldsRef.current.add('storageInstructions');
       nextProv.storageInstructions = researchEntry;
       appliedLabels.push('Storage Instructions');
     }
     if (patch.prescriptionRequired !== undefined) {
       setPrescriptionRequired(patch.prescriptionRequired);
+      manuallyEditedFieldsRef.current.add('prescriptionRequired');
       nextProv.prescriptionRequired = researchEntry;
       appliedLabels.push('Prescription Status');
     }
@@ -1807,9 +1925,11 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   const handleReturnToOcrReview = () => {
     const sessionId = activeOcrSessionId ?? ocrReviewSessionId;
     if (!sessionId) return;
+    const preservedInvoiceId = invoicePrefillSessionId ?? activeInvoicePrefillIdRef.current ?? undefined;
     navigation.navigate('OcrReview', {
       sessionId,
       ...(returnDealParams ? { returnDealParams: true } : {}),
+      ...(preservedInvoiceId ? { invoicePrefillSessionId: preservedInvoiceId } : {}),
     });
   };
 
@@ -2022,7 +2142,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         purchaseRate: purchaseRate.trim() ? Number(purchaseRate.trim()) : 0,
         discountPercent: discountPercent.trim() ? Number(discountPercent.trim()) : 0,
         gstPercent: gstPercent.trim() ? Number(gstPercent.trim()) : 0,
-        scheme: scheme.trim() ? { description: scheme.trim() } : null,
+        scheme: buildSchemePayloadForSave(scheme, loadedSchemeObjectRef.current),
         privateNotes: privateNotes.trim() || null,
       };
 
@@ -2036,7 +2156,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         : undefined;
 
       const shouldIncludeCommercialInEdit =
-        mode === 'edit' && (commercialDetailsLoadedRef.current || commercialDetailsDirtyRef.current);
+        mode === 'edit' &&
+        !commercialLoadError &&
+        (commercialDetailsLoadedRef.current || commercialDetailsDirtyRef.current);
 
       const editCommercialPayload = shouldIncludeCommercialInEdit
         ? {
@@ -2057,7 +2179,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                 ? { gstPercent: 0 }
                 : {}),
             ...(commercialDetailsLoadedRef.current || scheme.trim()
-              ? { scheme: scheme.trim() ? { description: scheme.trim() } : null }
+              ? { scheme: buildSchemePayloadForSave(scheme, loadedSchemeObjectRef.current) }
               : {}),
             ...(commercialDetailsLoadedRef.current || privateNotes.trim()
               ? { privateNotes: privateNotes.trim() || null }
@@ -2092,7 +2214,12 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         ...(mode === 'create'
           ? { commercialDetails: createCommercialPayload }
           : editCommercialPayload && Object.keys(editCommercialPayload).length > 0
-            ? { commercialDetails: editCommercialPayload }
+            ? {
+                ...(activeCommercialBatchId
+                  ? { commercialDetailsBatchId: activeCommercialBatchId }
+                  : {}),
+                commercialDetails: editCommercialPayload,
+              }
             : {}),
       };
 
@@ -2101,6 +2228,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       if (mode === 'create') {
         const response = await apiClient.post<{ medicine: PublicMedicine }>('/medicines', payload);
         resultMedicine = response.medicine;
+        const originatingSessionId = invoicePrefillSessionId ?? activeInvoicePrefillIdRef.current;
+        if (originatingSessionId) {
+          recordInvoicePrefillMedicineCreated({
+            sessionId: originatingSessionId,
+            medicineId: resultMedicine.id,
+            medicineName: resultMedicine.name,
+            batchNumber: batchNumber.trim() || 'BATCH-001',
+          });
+        }
         setSuccessMessage(`"${resultMedicine.name}" created successfully!`);
         await storage.clearMedicineDraft();
         if (activeOcrSessionIdRef.current) {
@@ -2546,7 +2682,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               placeholder="e.g. 8901234567890"
               value={barcode}
               onChangeText={(val) => {
-                markDirty();
+                recordManualEdit('barcode');
                 setBarcode(val);
                 if (fieldErrors.barcode) setFieldErrors((p) => ({ ...p, barcode: '' }));
               }}
@@ -3024,7 +3160,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               ]}
               selectedValue={mrId}
               onSelect={(val) => {
-                markDirty();
+                recordManualEdit('mrId');
                 setMrId(val);
                 setOpenDropdown(null);
               }}
@@ -3106,8 +3242,94 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         ) : null}
 
         {/* Commercial Details */}
-        <SectionHeader title={mode === 'create' ? '8. Commercial Details (First Batch)' : '7. Commercial Details'} />
+        <View style={styles.sectionHeaderRow}>
+          <SectionHeader title={mode === 'create' ? '8. Commercial Details (First Batch)' : '7. Commercial Details'} />
+          <TouchableOpacity
+            onPress={() =>
+              navigation.navigate('PurchaseInvoice', {
+                importForMedicineForm: {
+                  mode,
+                  ...(medicineId ? { medicineId } : {}),
+                  ...(name.trim() ? { medicineName: name.trim() } : {}),
+                },
+              })
+            }
+            disabled={isSubmitting}
+            testID="btn-import-from-purchase-invoice"
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 8,
+              backgroundColor: colors.primaryLight ?? '#EEF2FF',
+            }}
+          >
+            <Icon name="commercial" size={14} color={colors.primary} />
+            <Text style={{ fontSize: 12, fontWeight: '600', color: colors.primary }}>
+              Import from Purchase Invoice
+            </Text>
+          </TouchableOpacity>
+        </View>
         <Card style={[styles.card, { zIndex: 5 }]}>
+          {mode === 'edit' && activeCommercialBatchNumber ? (
+            <View
+              testID="active-commercial-batch-banner"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                marginBottom: 10,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 8,
+                backgroundColor: '#F3F4F6',
+              }}
+            >
+              <Icon name="batches" size={14} color={colors.textSecondary} />
+              <Text style={{ fontSize: 12, color: colors.textSecondary }}>
+                Editing active batch: <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{activeCommercialBatchNumber}</Text>
+              </Text>
+            </View>
+          ) : null}
+
+          {mode === 'edit' && commercialLoadError ? (
+            <View
+              testID="commercial-load-error-banner"
+              style={{
+                marginBottom: 12,
+                padding: 10,
+                borderRadius: 8,
+                backgroundColor: '#FEF2F2',
+                borderWidth: 1,
+                borderColor: '#FECACA',
+                gap: 8,
+              }}
+            >
+              <Text style={{ fontSize: 12, color: '#B91C1C' }}>
+                Could not load existing commercial details ({commercialLoadError}). Existing batch pricing will not be overwritten until loaded.
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setCommercialLoadError(null);
+                  void loadData();
+                }}
+                testID="btn-retry-commercial-load"
+                style={{
+                  alignSelf: 'flex-start',
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 6,
+                  backgroundColor: '#DC2626',
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '600', color: '#FFFFFF' }}>
+                  Retry Commercial Load
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
           <View style={styles.rowTwoCols}>
             <View style={styles.colHalf}>
               <FormField

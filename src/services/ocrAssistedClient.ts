@@ -35,7 +35,7 @@ import {
 } from './ocrReconciler';
 
 export const MAX_ASSISTED_OCR_IMAGES = 4;
-export const ASSISTED_OCR_CLIENT_TIMEOUT_MS = 18_000;
+export const ASSISTED_OCR_CLIENT_TIMEOUT_MS = 45_000;
 export const DEFAULT_503_RETRY_DELAY_MS = 300;
 const MAX_503_ATTEMPTS = 2; // 1 initial attempt + at most 1 retry for HTTP 503
 
@@ -995,7 +995,7 @@ function classifyFailureForFallback(error: unknown): {
 
     if (error.statusCode === 503) {
       const details = error.details as { alreadyRetried?: boolean } | undefined;
-      const alreadyRetriedOnServer = Boolean(details?.alreadyRetried);
+      const alreadyRetriedOnServer = Boolean(details?.alreadyRetried) || error.code === 'SERVICE_BUSY';
       return {
         reason: 'SERVICE_UNAVAILABLE',
         message: 'AI extraction service is temporarily unavailable. Using local on-device OCR result.',

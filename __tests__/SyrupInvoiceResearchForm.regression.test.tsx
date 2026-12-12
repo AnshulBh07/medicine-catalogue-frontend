@@ -662,8 +662,7 @@ describe('Mobile Regression Suite: Syrup/Bottle OCR, Invoice Prefill, Research C
       />,
     );
 
-    await fireEvent.press(modalView.getByTestId('btn-start-medicine-research'));
-
+    // Auto-starts lookup on open when confirmed salts are present
     await waitFor(() => {
       expect(modalView.getByText(/Ingredient-Level \(Salt Match\)/i)).toBeTruthy();
       expect(modalView.getByText(/Cached Result/i)).toBeTruthy();

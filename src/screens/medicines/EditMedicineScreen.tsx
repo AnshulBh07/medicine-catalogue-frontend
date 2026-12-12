@@ -7,7 +7,13 @@ type EditMedicineRouteProp = RouteProp<RootStackParamList, 'EditMedicine'>;
 
 export const EditMedicineScreen: React.FC = () => {
   const route = useRoute<EditMedicineRouteProp>();
-  const { id } = route.params;
+  const { id, invoicePrefillSessionId } = route.params;
 
-  return <MedicineForm mode="edit" medicineId={id} />;
+  return (
+    <MedicineForm
+      mode="edit"
+      medicineId={id}
+      invoicePrefillSessionId={invoicePrefillSessionId}
+    />
+  );
 };

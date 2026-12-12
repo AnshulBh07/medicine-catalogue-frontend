@@ -1,10 +1,20 @@
 import type { MedicineForm, MedicinePackUnit } from '../types/models';
 import type { EditableInvoiceLineDraft, EditableInvoiceReviewDraft } from '../types/purchaseInvoice';
 
+export interface InvoiceCreatedMedicineHandoff {
+  sessionId: string;
+  lineIndex: number;
+  medicineId: string;
+  medicineName: string;
+  batchNumber: string;
+  createdAt: string;
+}
+
 export interface InvoiceFormPrefillSession {
   sessionId: string;
   createdAt: string;
   sourceLabel: string;
+  originatingLineIndex?: number;
   invoiceNumber: string;
   invoiceDate: string;
   distributorName: string;
@@ -13,6 +23,7 @@ export interface InvoiceFormPrefillSession {
   form?: MedicineForm;
   packQuantity?: string;
   packUnit?: MedicinePackUnit;
+  packSizeEvidenceText?: string;
   batchNumber: string;
   expiryDate: string;
   mrp: string;
@@ -22,10 +33,12 @@ export interface InvoiceFormPrefillSession {
   scheme: string;
   privateNotes: string;
   lastAppliedAt: string | null;
+  createdMedicineHandoff?: InvoiceCreatedMedicineHandoff | null;
 }
 
 const MAX_SESSIONS = 15;
 const sessions = new Map<string, InvoiceFormPrefillSession>();
+const pendingCreatedMedicineHandoffs = new Map<string, InvoiceCreatedMedicineHandoff>();
 
 function pruneOldSessions(): void {
   if (sessions.size <= MAX_SESSIONS) return;
@@ -68,24 +81,36 @@ export function parseInvoicePackHint(
     };
   }
 
-  // Multi-tier notation e.g. "1*100" (bottle) or "1*10" (strip)
+  // Multi-tier notation e.g. "1*100" (liquid bottle when liquid form known) or "1*10" (strip when tablet/capsule known)
+  // Never assume TABLET or ML when the dosage form is completely unknown.
   const multMatch = rawPack.match(/(\d+)\s*[*x×X]\s*(\d+)(?:\s*[*x×X]\s*(\d+))?/);
   if (multMatch) {
     const inner = multMatch[3] ?? multMatch[2];
     if (inner) {
       const innerNum = Number(inner);
-      if (form === 'SYRUP' || form === 'SUSPENSION' || form === 'LIQUID' || form === 'SOLUTION' || innerNum >= 50) {
+      if (
+        form === 'SYRUP' ||
+        form === 'SUSPENSION' ||
+        form === 'LIQUID' ||
+        form === 'SOLUTION' ||
+        form === 'DROPS' ||
+        innerNum >= 50
+      ) {
         return {
           ...(form ? { form } : {}),
           packQuantity: inner,
           packUnit: 'ML',
         };
       }
-      return {
-        ...(form ? { form } : {}),
-        packQuantity: inner,
-        packUnit: form === 'CAPSULE' ? 'CAPSULE' : 'TABLET',
-      };
+      if (form === 'TABLET' || form === 'CAPSULE') {
+        return {
+          form,
+          packQuantity: inner,
+          packUnit: form,
+        };
+      }
+      // Ambiguous small pack without dosage form: do not assume TABLET
+      return { ...(form ? { form } : {}) };
     }
   }
 
@@ -123,12 +148,14 @@ export function createInvoiceFormPrefillSession(params: {
     sessionId,
     createdAt: new Date().toISOString(),
     sourceLabel: `Invoice ${params.draft.invoiceNumber.trim() || 'Draft'} (${params.draft.distributorName.trim() || 'Distributor'})`,
+    originatingLineIndex: params.line.lineIndex,
     invoiceNumber: params.draft.invoiceNumber.trim(),
     invoiceDate: params.draft.invoiceDate.trim(),
     distributorName: params.draft.distributorName.trim(),
     distributorGstin: params.draft.distributorGstin.trim(),
     medicineName: params.printedName.trim(),
     ...packHint,
+    ...(params.packSizeText?.trim() ? { packSizeEvidenceText: params.packSizeText.trim() } : {}),
     batchNumber: params.line.batchNumber.trim(),
     expiryDate: params.line.expiryDate.trim(),
     mrp: params.line.mrp.trim(),
@@ -138,9 +165,36 @@ export function createInvoiceFormPrefillSession(params: {
     scheme: params.line.scheme.trim(),
     privateNotes: combinedNotes,
     lastAppliedAt: null,
+    createdMedicineHandoff: null,
   });
 
   return sessionId;
+}
+
+export function recordInvoicePrefillMedicineCreated(params: {
+  sessionId: string;
+  medicineId: string;
+  medicineName: string;
+  batchNumber: string;
+}): void {
+  const s = sessions.get(params.sessionId);
+  if (!s || s.originatingLineIndex === undefined) return;
+  const handoff: InvoiceCreatedMedicineHandoff = {
+    sessionId: params.sessionId,
+    lineIndex: s.originatingLineIndex,
+    medicineId: params.medicineId,
+    medicineName: params.medicineName,
+    batchNumber: params.batchNumber,
+    createdAt: new Date().toISOString(),
+  };
+  s.createdMedicineHandoff = handoff;
+  pendingCreatedMedicineHandoffs.set(params.sessionId, handoff);
+}
+
+export function consumePendingInvoiceCreatedMedicines(): InvoiceCreatedMedicineHandoff[] {
+  const items = Array.from(pendingCreatedMedicineHandoffs.values());
+  pendingCreatedMedicineHandoffs.clear();
+  return items;
 }
 
 export function getInvoiceFormPrefillSession(sessionId: string): InvoiceFormPrefillSession | null {
