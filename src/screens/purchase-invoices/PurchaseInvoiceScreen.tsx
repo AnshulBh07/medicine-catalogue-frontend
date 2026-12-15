@@ -29,6 +29,11 @@ import {
 } from '../../components';
 import { useAuth } from '../../features/auth';
 import {
+  classifyAiUiError,
+  type ClassifiedAiUiError,
+} from '../../services/aiErrorClassifier';
+import { ApiError } from '../../services/api-client';
+import {
   buildConfirmPurchaseInvoicePayload,
   buildInitialInvoiceReviewDraft,
   buildMatchedOnlyDraftForConfirmation,
@@ -82,7 +87,11 @@ export const PurchaseInvoiceScreen: React.FC = () => {
   const [selectedImages, setSelectedImages] = useState<InvoiceImageSelection[]>([]);
   const [consentGranted, setConsentGranted] = useState(false);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [isRetryingExtract, setIsRetryingExtract] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
+  const [extractErrorState, setExtractErrorState] = useState<ClassifiedAiUiError | null>(null);
+  const isExtractingRef = useRef(false);
+  const extractAbortControllerRef = useRef<AbortController | null>(null);
 
   // Stage 2: Review & Edit
   const [extractionResponse, setExtractionResponse] =
@@ -118,6 +127,14 @@ export const PurchaseInvoiceScreen: React.FC = () => {
     return validateInvoiceReviewDraft(draft, isDuplicateInvoice);
   }, [draft, isDuplicateInvoice]);
 
+  useEffect(() => {
+    return () => {
+      extractAbortControllerRef.current?.abort();
+      extractAbortControllerRef.current = null;
+      isExtractingRef.current = false;
+    };
+  }, []);
+
   if (!isAdmin) {
     return (
       <AppScreen
@@ -138,6 +155,7 @@ export const PurchaseInvoiceScreen: React.FC = () => {
 
   const handlePickImage = async (source: 'camera' | 'library') => {
     setExtractError(null);
+    setExtractErrorState(null);
     try {
       let result: ImagePicker.ImagePickerResult;
       if (source === 'camera') {
@@ -190,30 +208,48 @@ export const PurchaseInvoiceScreen: React.FC = () => {
     setSelectedImages((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleExtract = async () => {
-    if (selectedImages.length === 0 || !consentGranted || isExtracting) return;
+  const handleExtract = async (options?: { isRetry?: boolean }) => {
+    if (selectedImages.length === 0 || !consentGranted || isExtracting || isExtractingRef.current) {
+      return;
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    extractAbortControllerRef.current = controller;
+    isExtractingRef.current = true;
     setExtractError(null);
+    setExtractErrorState(null);
     setConfirmError(null);
     setConfirmResult(null);
     setIsExtracting(true);
+    setIsRetryingExtract(Boolean(options?.isRetry));
     try {
       const response = await purchaseInvoiceService.extractInvoice(
         selectedImages,
         consentGranted,
+        controller ? { signal: controller.signal } : undefined,
       );
+      if (controller?.signal.aborted) return;
       setExtractionResponse(response);
       setDraft(buildInitialInvoiceReviewDraft(response));
       idempotencyKeyRef.current = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       // Require explicit consent again for any subsequent extraction
       setConsentGranted(false);
     } catch (err) {
-      setExtractError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to extract invoice details. Please try again or enter batch manually.',
-      );
+      if (
+        controller?.signal.aborted ||
+        (err instanceof ApiError && err.code === 'REQUEST_CANCELLED')
+      ) {
+        return;
+      }
+      const classified = classifyAiUiError(err, 'invoice');
+      setExtractErrorState(classified);
+      setExtractError(classified.message);
     } finally {
+      if (extractAbortControllerRef.current === controller) {
+        extractAbortControllerRef.current = null;
+      }
+      isExtractingRef.current = false;
       setIsExtracting(false);
+      setIsRetryingExtract(false);
     }
   };
 
@@ -367,11 +403,15 @@ export const PurchaseInvoiceScreen: React.FC = () => {
   };
 
   const handleReset = () => {
+    extractAbortControllerRef.current?.abort();
+    extractAbortControllerRef.current = null;
+    isExtractingRef.current = false;
     setSelectedImages([]);
     setConsentGranted(false);
     setExtractionResponse(null);
     setDraft(null);
     setExtractError(null);
+    setExtractErrorState(null);
     setConfirmError(null);
     setConfirmResult(null);
     idempotencyKeyRef.current = null;
@@ -507,20 +547,72 @@ export const PurchaseInvoiceScreen: React.FC = () => {
               </Text>
             </TouchableOpacity>
 
-            {extractError ? (
-              <View style={styles.errorBox} testID="invoice-extract-error">
-                <Icon name="warning" size={16} color={colors.error} />
-                <Text style={styles.errorText}>{extractError}</Text>
+            {extractErrorState || extractError ? (
+              <View
+                style={
+                  extractErrorState?.severity === 'warning'
+                    ? styles.warningBanner
+                    : styles.errorBox
+                }
+                testID="invoice-extract-error"
+              >
+                <Icon
+                  name="warning"
+                  size={16}
+                  color={extractErrorState?.severity === 'warning' ? '#92400E' : colors.error}
+                />
+                <View style={styles.flex1}>
+                  {extractErrorState?.title ? (
+                    <Text
+                      style={[
+                        extractErrorState.severity === 'warning'
+                          ? styles.warningBannerText
+                          : styles.errorText,
+                        { fontWeight: fontWeights.bold },
+                      ]}
+                      testID="invoice-extract-error-title"
+                    >
+                      {extractErrorState.title}
+                    </Text>
+                  ) : null}
+                  <Text
+                    style={
+                      extractErrorState?.severity === 'warning'
+                        ? styles.warningBannerText
+                        : styles.errorText
+                    }
+                  >
+                    {extractErrorState?.message ?? extractError}
+                  </Text>
+                  {extractErrorState?.canRetry && !isExtracting && selectedImages.length > 0 && consentGranted ? (
+                    <View style={{ flexDirection: 'row', marginTop: spacing.xs }}>
+                      <TouchableOpacity
+                        style={styles.retryInlineBtn}
+                        onPress={() => void handleExtract({ isRetry: true })}
+                        disabled={isExtracting}
+                        testID="btn-retry-invoice-extract"
+                      >
+                        <Text style={styles.retryInlineBtnText}>Retry Extraction</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+                </View>
               </View>
             ) : null}
 
             {isExtracting ? (
-              <LoadingIndicator message="Extracting invoice details with Gemini AI..." />
+              <LoadingIndicator
+                message={
+                  isRetryingExtract
+                    ? 'Retrying invoice extraction with Gemini AI...'
+                    : 'Extracting invoice details with Gemini AI...'
+                }
+              />
             ) : (
               <PrimaryButton
                 title="Extract Purchase Invoice"
                 onPress={() => void handleExtract()}
-                disabled={selectedImages.length === 0 || !consentGranted}
+                disabled={selectedImages.length === 0 || !consentGranted || isExtracting}
                 testID="btn-submit-invoice-extract"
               />
             )}
@@ -1529,6 +1621,17 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.xs,
     color: '#92400E',
     lineHeight: 17,
+  },
+  retryInlineBtn: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: borderRadius.md,
+  },
+  retryInlineBtnText: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.semibold,
+    color: '#FFFFFF',
   },
   candidateCard: {
     padding: spacing.sm,

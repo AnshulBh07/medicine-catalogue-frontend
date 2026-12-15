@@ -6,13 +6,13 @@ import type { PublicUser } from '../types/models';
 export class ApiError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
-  public readonly details?: ApiErrorDetail[];
+  public readonly details?: ApiErrorDetail[] | Record<string, unknown>;
 
   constructor(
     statusCode: number,
     code: string,
     message: string,
-    details?: ApiErrorDetail[],
+    details?: ApiErrorDetail[] | Record<string, unknown>,
   ) {
     super(message);
     this.name = 'ApiError';

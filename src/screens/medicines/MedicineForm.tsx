@@ -2374,6 +2374,43 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     }
   };
 
+  const researchIdentityPayload = useMemo(
+    () => ({
+      brandName: name.trim() || null,
+      manufacturerName: manufacturerName.trim() || null,
+      dosageForm: form,
+      routeOfAdministration: ocrRouteOfAdministration,
+      concentrationBasis: ocrConcentrationBasis,
+      packSizeText:
+        packQuantity.trim() && packUnit ? `${packQuantity.trim()} ${packUnit}` : null,
+      salts: saltRows
+        .filter((r) => r.name.trim().length > 0)
+        .map((r) => ({
+          ...(r.saltId ? { saltId: r.saltId } : {}),
+          name: r.name.trim(),
+          amount:
+            r.amount.trim() &&
+            Number.isFinite(Number(r.amount.trim())) &&
+            Number(r.amount.trim()) > 0
+              ? Number(r.amount.trim())
+              : null,
+          unit: r.unit,
+          ...(r.perAmount ? { perAmount: r.perAmount } : {}),
+          ...(r.perUnit ? { perUnit: r.perUnit } : {}),
+        })),
+    }),
+    [
+      name,
+      manufacturerName,
+      form,
+      ocrRouteOfAdministration,
+      ocrConcentrationBasis,
+      packQuantity,
+      packUnit,
+      saltRows,
+    ],
+  );
+
   if (isLoadingInitial || isAuthLoading) {
     return (
       <AppScreen
@@ -3549,27 +3586,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         {/* Feature B: Grounded Online Medicine Reference Research Modal */}
         <MedicineResearchModal
           visible={showResearchModal}
-          identityPayload={{
-            brandName: name.trim() || null,
-            manufacturerName: manufacturerName.trim() || null,
-            dosageForm: form,
-            routeOfAdministration: ocrRouteOfAdministration,
-            concentrationBasis: ocrConcentrationBasis,
-            packSizeText:
-              packQuantity.trim() && packUnit ? `${packQuantity.trim()} ${packUnit}` : null,
-            salts: saltRows
-              .filter((r) => r.name.trim().length > 0)
-              .map((r) => ({
-                ...(r.saltId ? { saltId: r.saltId } : {}),
-                name: r.name.trim(),
-                amount: r.amount.trim() && Number.isFinite(Number(r.amount.trim())) && Number(r.amount.trim()) > 0
-                  ? Number(r.amount.trim())
-                  : null,
-                unit: r.unit,
-                ...(r.perAmount ? { perAmount: r.perAmount } : {}),
-                ...(r.perUnit ? { perUnit: r.perUnit } : {}),
-              })),
-          }}
+          identityPayload={researchIdentityPayload}
           existingFormValues={{
             shortDescription,
             uses,

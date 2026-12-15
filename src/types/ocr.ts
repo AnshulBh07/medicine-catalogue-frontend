@@ -661,6 +661,7 @@ export type AssistedOcrFallbackReason =
   | 'AI_DISABLED'
   | 'CONSENT_NOT_GRANTED'
   | 'DEVICE_OFFLINE'
+  | 'RATE_LIMITED'
   | 'QUOTA_EXCEEDED'
   | 'SERVICE_UNAVAILABLE'
   | 'TIMEOUT'
@@ -694,6 +695,8 @@ export interface AssistedOcrExecutionResult {
   fallbackUsed: boolean;
   fallbackReason: AssistedOcrFallbackReason | null;
   fallbackMessage: string | null;
+  /** Whether retrying AI extraction is appropriate for this fallback reason. */
+  fallbackRetryable?: boolean;
   /** Original captured photographs preserved intact regardless of AI outcome. */
   photos: readonly OcrImageInput[];
   /** Original on-device ML Kit output, always preserved. */

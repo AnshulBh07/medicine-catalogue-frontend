@@ -56,6 +56,18 @@ export function updateOcrReviewSessionDraft(
   });
 }
 
+export function updateOcrReviewSessionExecution(
+  sessionId: string,
+  execution: AssistedOcrExecutionResult,
+): void {
+  const existing = sessions.get(sessionId);
+  if (!existing) return;
+  sessions.set(sessionId, {
+    ...existing,
+    execution,
+  });
+}
+
 export function confirmOcrReviewSession(
   sessionId: string,
   confirmedResult: ConfirmedOcrReviewResult,

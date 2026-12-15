@@ -943,25 +943,56 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+export function isFallbackReasonRetryable(reason: AssistedOcrFallbackReason | null): boolean {
+  switch (reason) {
+    case 'RATE_LIMITED':
+    case 'SERVICE_UNAVAILABLE':
+    case 'TIMEOUT':
+    case 'NETWORK_ERROR':
+    case 'INVALID_RESPONSE':
+    case 'SCHEMA_VALIDATION_FAILED':
+    case 'PROVIDER_ERROR':
+      return true;
+    default:
+      return false;
+  }
+}
+
 function classifyFailureForFallback(error: unknown): {
   reason: AssistedOcrFallbackReason;
   message: string;
   shouldRetry503: boolean;
+  retryableByUser: boolean;
 } {
   if (error instanceof ApiError) {
-    if (error.statusCode === 429 || error.code === 'AI_QUOTA_EXCEEDED') {
-      return {
-        reason: 'QUOTA_EXCEEDED',
-        message: 'AI extraction quota was reached. Using local on-device OCR result.',
-        shouldRetry503: false,
-      };
-    }
+    const details =
+      error.details && typeof error.details === 'object' && !Array.isArray(error.details)
+        ? (error.details as {
+            category?: string;
+            retryable?: boolean;
+            alreadyRetried?: boolean;
+            retryAfterMs?: number;
+            invalidModelConfig?: boolean;
+            configError?: boolean;
+          })
+        : undefined;
 
     if (error.code === 'AI_DISABLED' || error.code === 'AI_NOT_CONFIGURED') {
       return {
         reason: 'AI_DISABLED',
-        message: 'AI extraction is disabled on the server. Using local on-device OCR result.',
+        message: 'AI extraction is disabled or not configured on the server. Using local on-device OCR result.',
         shouldRetry503: false,
+        retryableByUser: false,
+      };
+    }
+
+    if (details?.invalidModelConfig) {
+      return {
+        reason: 'AUTH_OR_CONFIG_ERROR',
+        message:
+          'The configured Gemini AI model is unavailable or unsupported on the server. Contact an administrator. Using local on-device OCR result.',
+        shouldRetry503: false,
+        retryableByUser: false,
       };
     }
 
@@ -970,13 +1001,46 @@ function classifyFailureForFallback(error: unknown): {
       error.statusCode === 403 ||
       error.code === 'AI_AUTH_ERROR' ||
       error.code === 'UNAUTHENTICATED' ||
-      error.code === 'FORBIDDEN'
+      error.code === 'FORBIDDEN' ||
+      details?.category === 'AUTHENTICATION_ERROR'
     ) {
       return {
         reason: 'AUTH_OR_CONFIG_ERROR',
         message:
           'AI extraction requires valid authentication and server configuration. Using local on-device OCR result.',
         shouldRetry503: false,
+        retryableByUser: false,
+      };
+    }
+
+    if (
+      error.code === 'AI_RATE_LIMITED' ||
+      details?.category === 'RATE_LIMITED'
+    ) {
+      const waitSec =
+        typeof details?.retryAfterMs === 'number' && details.retryAfterMs > 0
+          ? Math.max(1, Math.ceil(details.retryAfterMs / 1000))
+          : null;
+      return {
+        reason: 'RATE_LIMITED',
+        message: waitSec
+          ? `AI extraction is temporarily rate-limited (try again in ~${waitSec}s). Local on-device OCR result is ready below.`
+          : 'AI extraction is temporarily busy (rate limited). Local on-device OCR result is ready below — you can retry AI extraction shortly.',
+        shouldRetry503: false,
+        retryableByUser: true,
+      };
+    }
+
+    if (
+      error.statusCode === 429 ||
+      error.code === 'AI_QUOTA_EXCEEDED' ||
+      details?.category === 'QUOTA_EXHAUSTED'
+    ) {
+      return {
+        reason: 'QUOTA_EXCEEDED',
+        message: 'AI extraction quota has been exhausted. Contact an administrator or continue with local on-device OCR result.',
+        shouldRetry503: false,
+        retryableByUser: false,
       };
     }
 
@@ -984,46 +1048,69 @@ function classifyFailureForFallback(error: unknown): {
       error.statusCode === 408 ||
       error.statusCode === 504 ||
       error.code === 'REQUEST_TIMEOUT' ||
-      error.code === 'AI_TIMEOUT'
+      error.code === 'AI_TIMEOUT' ||
+      details?.category === 'REQUEST_TIMEOUT'
     ) {
       return {
         reason: 'TIMEOUT',
-        message: 'AI extraction timed out. Using local on-device OCR result.',
+        message: 'AI extraction timed out. Local on-device OCR result is preserved — you can retry AI extraction.',
         shouldRetry503: false,
+        retryableByUser: true,
       };
     }
 
-    if (error.statusCode === 503) {
-      const details = error.details as { alreadyRetried?: boolean } | undefined;
-      const alreadyRetriedOnServer = Boolean(details?.alreadyRetried) || error.code === 'SERVICE_BUSY';
-      return {
-        reason: 'SERVICE_UNAVAILABLE',
-        message: 'AI extraction service is temporarily unavailable. Using local on-device OCR result.',
-        shouldRetry503: !alreadyRetriedOnServer,
-      };
-    }
-
-    if (error.statusCode === 0 || error.code === 'NETWORK_ERROR') {
+    if (
+      error.statusCode === 0 ||
+      error.code === 'NETWORK_ERROR' ||
+      error.code === 'AI_NETWORK_ERROR' ||
+      details?.category === 'NETWORK_ERROR'
+    ) {
       return {
         reason: 'NETWORK_ERROR',
-        message: 'Network error while reaching AI extraction. Using local on-device OCR result.',
+        message: 'Network error while reaching AI extraction. Local on-device OCR result is preserved — check connection and retry.',
         shouldRetry503: false,
+        retryableByUser: true,
+      };
+    }
+
+    if (error.statusCode === 503 || details?.category === 'MODEL_UNAVAILABLE') {
+      const alreadyRetriedOnServer =
+        Boolean(details?.alreadyRetried) || error.code === 'SERVICE_BUSY';
+      return {
+        reason: 'SERVICE_UNAVAILABLE',
+        message:
+          'AI extraction model is temporarily overloaded. Local on-device OCR result is preserved — you can retry AI extraction in a moment.',
+        shouldRetry503: error.statusCode === 503 && !alreadyRetriedOnServer,
+        retryableByUser: details?.retryable !== false,
       };
     }
 
     if (error.code === 'AI_SCHEMA_VALIDATION_FAILED') {
       return {
         reason: 'SCHEMA_VALIDATION_FAILED',
-        message: 'AI extraction response failed validation. Using local on-device OCR result.',
+        message: 'AI extraction response failed validation. Using local on-device OCR result — you can retry AI extraction.',
         shouldRetry503: false,
+        retryableByUser: true,
       };
     }
 
-    if (error.code === 'AI_INVALID_RESPONSE') {
+    if (error.code === 'AI_INVALID_RESPONSE' || details?.category === 'RESPONSE_VALIDATION_ERROR') {
       return {
         reason: 'INVALID_RESPONSE',
-        message: 'AI extraction returned an invalid response. Using local on-device OCR result.',
+        message: 'AI extraction returned an invalid response. Using local on-device OCR result — you can retry AI extraction.',
         shouldRetry503: false,
+        retryableByUser: true,
+      };
+    }
+
+    if (details?.category === 'INVALID_REQUEST' || error.statusCode === 400 || error.statusCode === 422) {
+      return {
+        reason: 'PROVIDER_ERROR',
+        message:
+          error.message ||
+          'AI extraction could not process these photos. Using local on-device OCR result.',
+        shouldRetry503: false,
+        retryableByUser: false,
       };
     }
 
@@ -1031,6 +1118,7 @@ function classifyFailureForFallback(error: unknown): {
       reason: 'PROVIDER_ERROR',
       message: 'AI extraction could not complete. Using local on-device OCR result.',
       shouldRetry503: false,
+      retryableByUser: details?.retryable !== false,
     };
   }
 
@@ -1038,6 +1126,7 @@ function classifyFailureForFallback(error: unknown): {
     reason: 'NETWORK_ERROR',
     message: 'Unable to reach AI extraction service. Using local on-device OCR result.',
     shouldRetry503: false,
+    retryableByUser: true,
   };
 }
 
@@ -1298,6 +1387,7 @@ export async function executeAssistedOcrWithFallback(
         fallbackUsed: true,
         fallbackReason: classified.reason,
         fallbackMessage: classified.message,
+        fallbackRetryable: classified.retryableByUser,
         photos,
         recognition,
         localParsed,
@@ -1318,7 +1408,9 @@ export async function executeAssistedOcrWithFallback(
     source: 'LOCAL_OCR_FALLBACK',
     fallbackUsed: true,
     fallbackReason: 'SERVICE_UNAVAILABLE',
-    fallbackMessage: 'AI extraction service is temporarily unavailable. Using local on-device OCR result.',
+    fallbackMessage:
+      'AI extraction model is temporarily overloaded. Local on-device OCR result is preserved — you can retry AI extraction in a moment.',
+    fallbackRetryable: true,
     photos,
     recognition,
     localParsed,

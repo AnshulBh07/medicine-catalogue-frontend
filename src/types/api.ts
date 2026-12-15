@@ -20,7 +20,7 @@ export interface ApiErrorDetail {
 export interface ApiErrorPayload {
   code: string;
   message: string;
-  details?: ApiErrorDetail[];
+  details?: ApiErrorDetail[] | Record<string, unknown>;
 }
 
 export interface ApiErrorResponse {

@@ -43,10 +43,13 @@ import {
   PACK_UNIT_LABELS,
   validateAndParseFieldEdit,
 } from '../../services/ocrReviewHelper';
+import { isFallbackReasonRetryable } from '../../services/ocrAssistedClient';
+import { ocrService } from '../../services/ocrService';
 import {
   confirmOcrReviewSession,
   getOcrReviewSession,
   updateOcrReviewSessionDraft,
+  updateOcrReviewSessionExecution,
 } from '../../services/ocrReviewSessionStore';
 import {
   borderRadius,
@@ -129,6 +132,30 @@ function getReviewStatusBadgeVariant(status: OcrReviewStatus): BadgeVariant {
   }
 }
 
+function getFallbackBannerTitle(execution: AssistedOcrExecutionResult): string {
+  switch (execution.fallbackReason) {
+    case 'QUOTA_EXCEEDED':
+      return 'AI Quota Exhausted — Local OCR Active';
+    case 'AUTH_OR_CONFIG_ERROR':
+      return 'AI Configuration Error — Local OCR Active';
+    case 'AI_DISABLED':
+      return 'AI Extraction Disabled — Local OCR Active';
+    case 'RATE_LIMITED':
+      return 'AI Service Busy — Local OCR Active';
+    case 'TIMEOUT':
+      return 'AI Request Timed Out — Local OCR Active';
+    case 'NETWORK_ERROR':
+      return 'Connection Issue — Local OCR Active';
+    case 'SERVICE_UNAVAILABLE':
+      return 'AI Model Temporarily Overloaded — Local OCR Active';
+    case 'INVALID_RESPONSE':
+    case 'SCHEMA_VALIDATION_FAILED':
+      return 'Unexpected AI Response — Local OCR Active';
+    default:
+      return 'Local OCR Fallback Active';
+  }
+}
+
 function getExtractionSourceSubtitle(execution: AssistedOcrExecutionResult): string {
   if (execution.source === 'AI_ASSISTED') {
     return 'Gemini AI Extraction • Reconciled';
@@ -203,7 +230,14 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
     ? getOcrReviewSession(activeSessionId)
     : null;
 
-  const execution = propExecutionResult ?? storedSession?.execution ?? null;
+  const baseExecution = propExecutionResult ?? storedSession?.execution ?? null;
+  const [executionOverride, setExecutionOverride] =
+    useState<AssistedOcrExecutionResult | null>(null);
+  const execution = executionOverride ?? baseExecution;
+
+  const [isRetryingAi, setIsRetryingAi] = useState(false);
+  const isRetryingAiRef = useRef(false);
+  const retryAiAbortControllerRef = useRef<AbortController | null>(null);
 
   const [draft, setDraft] = useState<OcrReviewDraftState>(() => {
     if (propInitialDraft) return propInitialDraft;
@@ -239,6 +273,8 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
     return () => {
       isMountedRef.current = false;
       matchAbortControllerRef.current?.abort();
+      retryAiAbortControllerRef.current?.abort();
+      isRetryingAiRef.current = false;
     };
   }, []);
 
@@ -247,6 +283,10 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
     if (prevSessionIdRef.current !== activeSessionId) {
       prevSessionIdRef.current = activeSessionId;
       matchAbortControllerRef.current?.abort();
+      retryAiAbortControllerRef.current?.abort();
+      isRetryingAiRef.current = false;
+      setIsRetryingAi(false);
+      setExecutionOverride(null);
       setIsMatchingCatalogue(false);
       setEditingField(null);
       setConfirmError(null);
@@ -455,6 +495,44 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
       ...prev,
       [field]: !prev[field],
     }));
+  };
+
+  const handleRetryAiExtraction = async () => {
+    if (!execution || isRetryingAiRef.current || execution.photos.length === 0) return;
+
+    retryAiAbortControllerRef.current?.abort();
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    retryAiAbortControllerRef.current = controller;
+    isRetryingAiRef.current = true;
+    setIsRetryingAi(true);
+
+    try {
+      const retried = await ocrService.extractAssistedWithFallback(
+        execution.photos,
+        execution.recognition,
+        execution.localParsed,
+        {
+          aiEnabled: true,
+          consentGranted: true,
+          signal: controller?.signal,
+        },
+      );
+      if (!isMountedRef.current || controller?.signal.aborted) return;
+      setExecutionOverride(retried);
+      if (propSessionId || routeParams?.sessionId) {
+        updateOcrReviewSessionExecution(activeSessionId, retried);
+      }
+    } catch {
+      // Cancelled or unexpected error — keep existing local OCR & pharmacist draft intact
+    } finally {
+      if (retryAiAbortControllerRef.current === controller) {
+        retryAiAbortControllerRef.current = null;
+      }
+      isRetryingAiRef.current = false;
+      if (isMountedRef.current) {
+        setIsRetryingAi(false);
+      }
+    }
   };
 
   const handleCheckCatalogue = async () => {
@@ -1050,15 +1128,57 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
           Pharmacist verification is required before saving to the catalogue. Confirmed values will open in the Medicine Form for final review.
         </Text>
 
-        {execution.fallbackUsed ? (
-          <View style={styles.infoBanner} testID="review-fallback-banner">
-            <Icon name="info" size={16} color={colors.info} />
-            <Text style={styles.infoBannerText}>
-              {execution.fallbackMessage ||
-                'AI extraction was unavailable. Showing local on-device OCR extraction for review.'}
-            </Text>
-          </View>
-        ) : null}
+        {execution.fallbackUsed ? (() => {
+          const canRetryAi =
+            (execution.fallbackRetryable ?? isFallbackReasonRetryable(execution.fallbackReason)) &&
+            execution.photos.length > 0;
+          const isConfigOrQuotaIssue =
+            execution.fallbackReason === 'QUOTA_EXCEEDED' ||
+            execution.fallbackReason === 'AUTH_OR_CONFIG_ERROR';
+          return (
+            <View
+              style={isConfigOrQuotaIssue ? styles.warningBanner : styles.infoBanner}
+              testID="review-fallback-banner"
+            >
+              <Icon
+                name={isConfigOrQuotaIssue ? 'warning' : 'info'}
+                size={16}
+                color={isConfigOrQuotaIssue ? colors.warningDark : colors.info}
+              />
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text
+                  style={[
+                    isConfigOrQuotaIssue ? styles.warningBannerText : styles.infoBannerText,
+                    { fontWeight: fontWeights.bold },
+                  ]}
+                  testID="review-fallback-title"
+                >
+                  {getFallbackBannerTitle(execution)}
+                </Text>
+                <Text
+                  style={isConfigOrQuotaIssue ? styles.warningBannerText : styles.infoBannerText}
+                >
+                  {execution.fallbackMessage ||
+                    'AI extraction was unavailable. Showing local on-device OCR extraction for review.'}
+                </Text>
+                {isRetryingAi ? (
+                  <LoadingIndicator size="small" message="Retrying AI extraction..." />
+                ) : canRetryAi ? (
+                  <View style={{ flexDirection: 'row', marginTop: 4 }}>
+                    <TouchableOpacity
+                      style={styles.retryAiBtn}
+                      onPress={() => void handleRetryAiExtraction()}
+                      disabled={isRetryingAi}
+                      testID="btn-retry-ai-extraction"
+                    >
+                      <Text style={styles.retryAiBtnText}>Retry AI Extraction</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          );
+        })() : null}
 
         {reconciled.overallStatus === 'NO_DATA' ? (
           <View style={styles.warningBanner} testID="review-no-data-banner">
@@ -1631,6 +1751,17 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.xs,
     color: '#075985',
     lineHeight: 17,
+  },
+  retryAiBtn: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: borderRadius.md,
+  },
+  retryAiBtnText: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.semibold,
+    color: '#FFFFFF',
   },
   warningBanner: {
     flexDirection: 'row',

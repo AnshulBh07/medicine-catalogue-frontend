@@ -18,6 +18,11 @@ import {
   type BadgeVariant,
 } from '../../components';
 import {
+  classifyAiUiError,
+  type ClassifiedAiUiError,
+} from '../../services/aiErrorClassifier';
+import { ApiError } from '../../services/api-client';
+import {
   buildAcceptedResearchPatch,
   medicineResearchService,
 } from '../../services/medicineResearchService';
@@ -206,7 +211,8 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
   onClose,
 }) => {
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [errorState, setErrorState] = useState<ClassifiedAiUiError | null>(null);
   const [result, setResult] = useState<MedicineResearchApiResponse | null>(null);
   const [acceptedFields, setAcceptedFields] = useState<
     Partial<Record<ResearchApplicableFormField, boolean>>
@@ -215,6 +221,11 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
     Partial<Record<Exclude<ResearchApplicableFormField, 'prescriptionRequired'>, string>>
   >({});
   const autoStartedForOpenRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const lastBypassCacheRef = useRef(false);
+  const identityPayloadRef = useRef(identityPayload);
+  identityPayloadRef.current = identityPayload;
 
   const hasConfirmedComposition = Boolean(
     identityPayload.salts && identityPayload.salts.some((s) => s.name.trim().length > 0),
@@ -222,19 +233,36 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
   const hasQueryableIdentity = Boolean(
     identityPayload.brandName?.trim() || hasConfirmedComposition,
   );
+  const hasQueryableIdentityRef = useRef(hasQueryableIdentity);
+  hasQueryableIdentityRef.current = hasQueryableIdentity;
 
   const handleRunResearch = useCallback(
-    async (options?: { bypassCache?: boolean }) => {
-      if (!hasQueryableIdentity) return;
-      setError(null);
+    async (options?: { bypassCache?: boolean; isRetry?: boolean }) => {
+      if (!hasQueryableIdentityRef.current || inFlightRef.current) return;
+
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      abortControllerRef.current = controller;
+      inFlightRef.current = true;
+      lastBypassCacheRef.current = Boolean(options?.bypassCache);
+
+      setErrorState(null);
       setIsLoading(true);
-      setAcceptedFields({});
+      setIsRetrying(Boolean(options?.isRetry));
+      if (!options?.bypassCache) {
+        setAcceptedFields({});
+      }
+
       try {
-        const response = await medicineResearchService.lookupMedicineInfo({
-          ...identityPayload,
-          ...(options?.bypassCache ? { bypassCache: true } : {}),
-        });
+        const response = await medicineResearchService.lookupMedicineInfo(
+          {
+            ...identityPayloadRef.current,
+            ...(options?.bypassCache ? { bypassCache: true } : {}),
+          },
+          controller ? { signal: controller.signal } : undefined,
+        );
+        if (controller?.signal.aborted) return;
         setResult(response);
+        setAcceptedFields({});
         const proposals = response.research.formProposals;
         setEditedValues({
           shortDescription: proposals.shortDescription ?? '',
@@ -245,24 +273,44 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
           storageInstructions: proposals.storageInstructions ?? '',
         });
       } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Failed to retrieve grounded medicine reference information.',
-        );
+        if (
+          controller?.signal.aborted ||
+          (err instanceof ApiError && err.code === 'REQUEST_CANCELLED')
+        ) {
+          return;
+        }
+        setErrorState(classifyAiUiError(err, 'research'));
       } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        inFlightRef.current = false;
         setIsLoading(false);
+        setIsRetrying(false);
       }
     },
-    [hasQueryableIdentity, identityPayload],
+    [],
   );
 
   useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      inFlightRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!visible) {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      inFlightRef.current = false;
       autoStartedForOpenRef.current = false;
+      setIsLoading(false);
+      setIsRetrying(false);
       return;
     }
-    setError(null);
+    setErrorState(null);
     setResult(null);
     setAcceptedFields({});
     setEditedValues({});
@@ -388,23 +436,75 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
               </Text>
             </View>
 
-            {!result && !isLoading ? (
+            {!result && !isLoading && !errorState ? (
               <PrimaryButton
                 title="Search Authoritative Medicine Sources"
                 onPress={() => void handleRunResearch()}
-                disabled={!hasQueryableIdentity}
+                disabled={!hasQueryableIdentity || isLoading}
                 testID="btn-start-medicine-research"
               />
             ) : null}
 
             {isLoading ? (
-              <LoadingIndicator message="Searching authoritative clinical & regulatory sources..." />
+              <LoadingIndicator
+                message={
+                  isRetrying
+                    ? 'Retrying authoritative medicine lookup...'
+                    : 'Searching authoritative clinical & regulatory sources...'
+                }
+              />
             ) : null}
 
-            {error ? (
-              <View style={styles.errorBox} testID="research-error-banner">
-                <Icon name="warning" size={16} color={colors.error} />
-                <Text style={styles.errorText}>{error}</Text>
+            {errorState ? (
+              <View
+                style={
+                  errorState.severity === 'warning' ? styles.warningBannerBox : styles.errorBox
+                }
+                testID="research-error-banner"
+              >
+                <Icon
+                  name="warning"
+                  size={16}
+                  color={errorState.severity === 'warning' ? '#92400E' : colors.error}
+                />
+                <View style={styles.flex1}>
+                  <Text
+                    style={
+                      errorState.severity === 'warning'
+                        ? styles.warningHeading
+                        : styles.errorHeading
+                    }
+                    testID="research-error-title"
+                  >
+                    {errorState.title}
+                  </Text>
+                  <Text
+                    style={
+                      errorState.severity === 'warning'
+                        ? styles.warningText
+                        : styles.errorText
+                    }
+                  >
+                    {errorState.message}
+                  </Text>
+                  {errorState.canRetry && !isLoading ? (
+                    <View style={styles.retryActionRow}>
+                      <TouchableOpacity
+                        style={styles.retryInlineBtn}
+                        onPress={() =>
+                          void handleRunResearch({
+                            bypassCache: lastBypassCacheRef.current,
+                            isRetry: true,
+                          })
+                        }
+                        disabled={isLoading}
+                        testID="btn-retry-medicine-research"
+                      >
+                        <Text style={styles.retryInlineBtnText}>Retry Research</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+                </View>
               </View>
             ) : null}
 
@@ -454,9 +554,12 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
                       <TouchableOpacity
                         style={styles.citationChip}
                         onPress={() => void handleRunResearch({ bypassCache: true })}
+                        disabled={isLoading}
                         testID="btn-refresh-research-live"
                       >
-                        <Text style={styles.citationText}>Refresh Live</Text>
+                        <Text style={styles.citationText}>
+                          {isLoading ? 'Refreshing...' : 'Refresh Live'}
+                        </Text>
                       </TouchableOpacity>
                     ) : null}
                   </View>
@@ -828,10 +931,41 @@ const styles = StyleSheet.create({
     borderColor: '#FDE68A',
     gap: 4,
   },
+  warningBannerBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.xs,
+    padding: spacing.sm,
+    borderRadius: borderRadius.md,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  warningHeading: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.bold,
+    color: '#92400E',
+    marginBottom: 2,
+  },
   warningText: {
     fontSize: fontSizes.xs,
     color: '#92400E',
     lineHeight: 16,
+  },
+  retryActionRow: {
+    flexDirection: 'row',
+    marginTop: spacing.xs,
+  },
+  retryInlineBtn: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: borderRadius.md,
+  },
+  retryInlineBtnText: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.semibold,
+    color: '#FFFFFF',
   },
   errorBox: {
     flexDirection: 'row',
