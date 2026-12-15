@@ -408,10 +408,14 @@ class ApiClient {
     const contentType = response.headers.get('content-type');
     if (contentType?.includes('application/json')) {
       let jsonTimer: ReturnType<typeof setTimeout> | null = null;
+      let onBodyAbort: (() => void) | null = null;
       try {
+        if (options?.signal?.aborted) {
+          throw new ApiError(0, 'REQUEST_CANCELLED', 'Request was cancelled');
+        }
+        const racers: Array<Promise<unknown>> = [response.json()];
         if (effectiveTimeoutMs > 0 && Number.isFinite(effectiveTimeoutMs)) {
-          responseData = await Promise.race([
-            response.json(),
+          racers.push(
             new Promise<never>((_, reject) => {
               jsonTimer = setTimeout(() => {
                 reject(
@@ -423,17 +427,32 @@ class ApiClient {
                 );
               }, effectiveTimeoutMs);
             }),
-          ]);
-        } else {
-          responseData = await response.json();
+          );
         }
+        if (options?.signal) {
+          racers.push(
+            new Promise<never>((_, reject) => {
+              onBodyAbort = () => {
+                reject(new ApiError(0, 'REQUEST_CANCELLED', 'Request was cancelled'));
+              };
+              options.signal!.addEventListener('abort', onBodyAbort, { once: true });
+            }),
+          );
+        }
+        responseData = racers.length > 1 ? await Promise.race(racers) : await response.json();
       } catch (jsonErr) {
-        if (jsonErr instanceof ApiError && jsonErr.code === 'REQUEST_TIMEOUT') {
+        if (
+          jsonErr instanceof ApiError &&
+          (jsonErr.code === 'REQUEST_TIMEOUT' || jsonErr.code === 'REQUEST_CANCELLED')
+        ) {
           throw jsonErr;
         }
         responseData = null;
       } finally {
         if (jsonTimer !== null) clearTimeout(jsonTimer);
+        if (onBodyAbort && options?.signal) {
+          options.signal.removeEventListener('abort', onBodyAbort);
+        }
       }
     }
 

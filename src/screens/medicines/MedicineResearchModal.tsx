@@ -283,10 +283,10 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
+          inFlightRef.current = false;
+          setIsLoading(false);
+          setIsRetrying(false);
         }
-        inFlightRef.current = false;
-        setIsLoading(false);
-        setIsRetrying(false);
       }
     },
     [],

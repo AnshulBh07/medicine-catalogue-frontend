@@ -2,7 +2,10 @@ import React from 'react';
 import { act, cleanup, render, fireEvent, waitFor } from '@testing-library/react-native';
 import { classifyAiUiError } from '../src/services/aiErrorClassifier';
 import { apiClient, ApiError } from '../src/services/api-client';
-import { medicineResearchService } from '../src/services/medicineResearchService';
+import {
+  MEDICINE_RESEARCH_TIMEOUT_MS,
+  medicineResearchService,
+} from '../src/services/medicineResearchService';
 import { executeAssistedOcrWithFallback } from '../src/services/ocrAssistedClient';
 import { ocrService } from '../src/services/ocrService';
 import { purchaseInvoiceService } from '../src/services/purchaseInvoiceService';
@@ -529,5 +532,181 @@ describe('Gemini Reliability — Frontend Error Classification, Retry & Duplicat
     );
     expect(queryByTestId('btn-retry-invoice-extract')).toBeNull();
     expect(extractSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts in-flight MedicineResearchModal request on close/cancel without clobbering a reopened fresh request', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const resolvers: Array<(v: MedicineResearchApiResponse) => void> = [];
+    const rejecters: Array<(err: unknown) => void> = [];
+
+    const lookupSpy = jest
+      .spyOn(medicineResearchService, 'lookupMedicineInfo')
+      .mockImplementation(
+        (_payload, options) =>
+          new Promise<MedicineResearchApiResponse>((resolve, reject) => {
+            signals.push(options?.signal);
+            resolvers.push(resolve);
+            rejecters.push(reject);
+          }),
+      );
+
+    const existingFormValues = {
+      shortDescription: 'Pharmacist entered note',
+      uses: 'Preserved use text',
+      recommendedAgeGroup: 'Adults',
+      directions: '',
+      warnings: '',
+      storageInstructions: '',
+      prescriptionRequired: true,
+    };
+
+    const payload = {
+      brandName: 'Amoxil-500',
+      dosageForm: 'TABLET' as const,
+      salts: [{ name: 'Amoxicillin', amount: 500, unit: 'MG' as const }],
+    };
+
+    const { getByTestId, queryByTestId, rerender } = await render(
+      <MedicineResearchModal
+        visible={true}
+        identityPayload={payload}
+        existingFormValues={existingFormValues}
+        onApplyAccepted={jest.fn()}
+        onClose={jest.fn()}
+      />,
+    );
+
+    // Auto-started request #1 on modal open
+    await waitFor(() => expect(lookupSpy).toHaveBeenCalledTimes(1));
+    expect(signals[0]?.aborted).toBe(false);
+
+    // Close modal -> cancels request #1
+    await rerender(
+      <MedicineResearchModal
+        visible={false}
+        identityPayload={payload}
+        existingFormValues={existingFormValues}
+        onApplyAccepted={jest.fn()}
+        onClose={jest.fn()}
+      />,
+    );
+    expect(signals[0]?.aborted).toBe(true);
+
+    // Reopen modal immediately BEFORE cancelled request #1 settles -> starts fresh request #2
+    await rerender(
+      <MedicineResearchModal
+        visible={true}
+        identityPayload={payload}
+        existingFormValues={existingFormValues}
+        onApplyAccepted={jest.fn()}
+        onClose={jest.fn()}
+      />,
+    );
+    await waitFor(() => expect(lookupSpy).toHaveBeenCalledTimes(2));
+    expect(signals[1]).not.toBe(signals[0]);
+    expect(signals[1]?.aborted).toBe(false);
+
+    // Now settle cancelled request #1 -> MUST NOT show an error or clear request #2's loading state
+    await act(async () => {
+      rejecters[0]!(new ApiError(0, 'REQUEST_CANCELLED', 'Request was cancelled'));
+    });
+    expect(queryByTestId('research-error-banner')).toBeNull();
+
+    // Resolve fresh request #2 -> renders grounded results cleanly
+    await act(async () => {
+      resolvers[1]!(makeResearchSuccessResponse());
+    });
+    await waitFor(() => expect(getByTestId('research-sources-list')).toBeTruthy());
+  });
+
+  it('handles client timeout before backend completion and Retry Research starts a fresh request while preserving entered medicine details', async () => {
+    expect(MEDICINE_RESEARCH_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
+
+    // Verify apiClient enforces client-side timeout when fetch hangs past timeoutMs
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(
+      (_url: unknown, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('Aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          });
+        }),
+    ) as unknown as typeof fetch;
+
+    try {
+      await expect(
+        medicineResearchService.lookupMedicineInfo(
+          { brandName: 'SlowBackend', dosageForm: 'TABLET' },
+          { timeoutMs: 25 },
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 408,
+        code: 'REQUEST_TIMEOUT',
+      });
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    // Verify MedicineResearchModal shows AI Request Timed Out on 504/408 and Retry Research
+    // starts a genuinely fresh request with a new AbortSignal while preserving entered data
+    const capturedSignals: Array<AbortSignal | undefined> = [];
+    const lookupSpy = jest
+      .spyOn(medicineResearchService, 'lookupMedicineInfo')
+      .mockImplementationOnce(async (_payload, options) => {
+        capturedSignals.push(options?.signal);
+        throw new ApiError(504, 'AI_TIMEOUT', 'Gemini AI request timed out. Please try again.', {
+          category: 'REQUEST_TIMEOUT',
+          terminationReason: 'DEADLINE_EXCEEDED',
+          retryable: false,
+        });
+      })
+      .mockImplementationOnce(async (_payload, options) => {
+        capturedSignals.push(options?.signal);
+        return makeResearchSuccessResponse();
+      });
+
+    const onApplyAccepted = jest.fn();
+    const existingFormValues = {
+      shortDescription: 'Existing user description must stay intact',
+      uses: 'Existing user uses',
+      recommendedAgeGroup: 'Adults',
+      directions: '',
+      warnings: '',
+      storageInstructions: '',
+      prescriptionRequired: false,
+    };
+
+    const { getByTestId, queryByTestId } = await render(
+      <MedicineResearchModal
+        visible={true}
+        identityPayload={{
+          brandName: 'TimeoutRecoveryMed',
+          dosageForm: 'TABLET',
+          salts: [{ name: 'Amoxicillin', amount: 500, unit: 'MG' }],
+        }}
+        existingFormValues={existingFormValues}
+        onApplyAccepted={onApplyAccepted}
+        onClose={jest.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(getByTestId('research-error-banner')).toBeTruthy());
+    expect(getByTestId('research-error-title').props.children).toBe('AI Request Timed Out');
+    expect(getByTestId('btn-retry-medicine-research')).toBeTruthy();
+    expect(onApplyAccepted).not.toHaveBeenCalled();
+
+    // Tap Retry Research -> genuinely fresh request with a new AbortSignal
+    await fireEvent.press(getByTestId('btn-retry-medicine-research'));
+    await waitFor(() => expect(getByTestId('research-sources-list')).toBeTruthy());
+    expect(queryByTestId('research-error-banner')).toBeNull();
+    expect(lookupSpy).toHaveBeenCalledTimes(2);
+    expect(capturedSignals[0]).toBeDefined();
+    expect(capturedSignals[1]).toBeDefined();
+    expect(capturedSignals[1]).not.toBe(capturedSignals[0]);
+    expect(capturedSignals[1]?.aborted).toBe(false);
+    // Entered form values are preserved until pharmacist explicitly accepts & applies
+    expect(onApplyAccepted).not.toHaveBeenCalled();
   });
 });
