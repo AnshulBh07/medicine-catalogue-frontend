@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
@@ -38,11 +39,45 @@ import { CommercialDetailsModal } from '../commercial-details/CommercialDetailsM
 type MedicineDetailsRouteProp = RouteProp<RootStackParamList, 'MedicineDetails'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
+const NARROW_SCREEN_BREAKPOINT = 360;
+const LARGE_FONT_SCALE_THRESHOLD = 1.25;
+
+interface DetailFieldRowProps {
+  label: string;
+  children: React.ReactNode;
+  stacked: boolean;
+  isLast?: boolean;
+  testID?: string;
+}
+
+const DetailFieldRow: React.FC<DetailFieldRowProps> = ({
+  label,
+  children,
+  stacked,
+  isLast = false,
+  testID,
+}) => (
+  <View
+    style={[styles.row, stacked && styles.rowStacked, isLast && styles.rowLast]}
+    testID={testID}
+  >
+    <Text style={[styles.label, stacked ? styles.labelStacked : styles.labelColumn]}>
+      {label}
+    </Text>
+    <View style={[styles.valueContainer, stacked && styles.valueContainerStacked]}>
+      {children}
+    </View>
+  </View>
+);
+
 export const MedicineDetailsScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<MedicineDetailsRouteProp>();
   const { id } = route.params;
   const { isAdmin } = useAuth();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const isStackedLayout =
+    windowWidth < NARROW_SCREEN_BREAKPOINT || fontScale > LARGE_FONT_SCALE_THRESHOLD;
 
   const [medicine, setMedicine] = useState<PublicMedicine | null>(null);
   const [commercialDetails, setCommercialDetails] = useState<PublicCommercialDetails | null>(null);
@@ -288,68 +323,95 @@ export const MedicineDetailsScreen: React.FC = () => {
             <Card style={styles.card}>
               {commercialDetails ? (
                 <>
-                  <View style={styles.row}>
-                    <Text style={styles.label}>Purchase Rate</Text>
+                  <DetailFieldRow
+                    label="Purchase Rate"
+                    stacked={isStackedLayout}
+                    testID="detail-row-purchase-rate"
+                  >
                     <Text style={styles.valueBold} testID="commercial-purchase-rate">
                       ₹{Number(commercialDetails.purchaseRate).toFixed(2)}
                     </Text>
-                  </View>
+                  </DetailFieldRow>
 
-                  <View style={styles.row}>
-                    <Text style={styles.label}>Maximum Retail Price (MRP)</Text>
+                  <DetailFieldRow
+                    label="Maximum Retail Price (MRP)"
+                    stacked={isStackedLayout}
+                    testID="detail-row-mrp"
+                  >
                     <Text style={styles.valueBold} testID="commercial-mrp">
                       ₹{Number(commercialDetails.mrp).toFixed(2)}
                     </Text>
-                  </View>
+                  </DetailFieldRow>
 
-                  <View style={styles.row}>
-                    <Text style={styles.label}>Discount Rate</Text>
+                  <DetailFieldRow
+                    label="Discount Rate"
+                    stacked={isStackedLayout}
+                    testID="detail-row-discount"
+                  >
                     <Text style={styles.value} testID="commercial-discount">
                       {commercialDetails.discountPercent}%
                     </Text>
-                  </View>
+                  </DetailFieldRow>
 
-                  <View style={styles.row}>
-                    <Text style={styles.label}>GST Rate</Text>
+                  <DetailFieldRow
+                    label="GST Rate"
+                    stacked={isStackedLayout}
+                    testID="detail-row-gst"
+                  >
                     <Text style={styles.value} testID="commercial-gst">
                       {commercialDetails.gstPercent ?? 0}%
                     </Text>
-                  </View>
+                  </DetailFieldRow>
 
-                  <View style={styles.row}>
-                    <Text style={styles.label}>Trade Scheme</Text>
+                  <DetailFieldRow
+                    label="Trade Scheme"
+                    stacked={isStackedLayout}
+                    testID="detail-row-scheme"
+                  >
                     <View style={styles.schemeTag}>
                       <Icon name="tag" size={12} color="#92400E" />
                       <Text style={styles.schemeTagText} testID="commercial-scheme">
                         {formatScheme(commercialDetails.scheme)}
                       </Text>
                     </View>
-                  </View>
+                  </DetailFieldRow>
 
-                  <View style={styles.row}>
-                    <Text style={styles.label}>Net Margin</Text>
+                  <DetailFieldRow
+                    label="Net Margin"
+                    stacked={isStackedLayout}
+                    isLast={!commercialDetails.batch && !commercialDetails.privateNotes}
+                    testID="detail-row-margin"
+                  >
                     <Text style={[styles.valueBold, styles.profitPositive]} testID="commercial-margin">
                       {commercialMetrics?.formattedMargin}
                     </Text>
-                  </View>
+                  </DetailFieldRow>
 
                   {commercialDetails.batch ? (
-                    <View style={styles.row}>
-                      <Text style={styles.label}>Current Batch</Text>
+                    <DetailFieldRow
+                      label="Current Batch"
+                      stacked={isStackedLayout}
+                      isLast={!commercialDetails.privateNotes}
+                      testID="detail-row-batch"
+                    >
                       <Text style={styles.batchValue} testID="commercial-batch-number">
                         {commercialDetails.batch.batchNumber}
                         {commercialDetails.batch.expiryDate
                           ? ` (Exp: ${formatBatchExpiryDate(commercialDetails.batch.expiryDate)})`
                           : ''}
                       </Text>
-                    </View>
+                    </DetailFieldRow>
                   ) : null}
 
                   {commercialDetails.privateNotes ? (
-                    <View style={styles.rowLast}>
-                      <Text style={styles.label}>Confidential Notes</Text>
+                    <DetailFieldRow
+                      label="Confidential Notes"
+                      stacked={isStackedLayout}
+                      isLast
+                      testID="detail-row-private-notes"
+                    >
                       <Text style={styles.valueMonospace}>{commercialDetails.privateNotes}</Text>
-                    </View>
+                    </DetailFieldRow>
                   ) : null}
 
                   <View style={styles.viewBatchesRow}>
@@ -406,79 +468,112 @@ export const MedicineDetailsScreen: React.FC = () => {
         {/* Overview & Identification */}
         <SectionHeader title="Product Overview" />
         <Card style={styles.card}>
-          <View style={styles.row}>
-            <Text style={styles.label}>Medicine Name</Text>
+          <DetailFieldRow
+            label="Medicine Name"
+            stacked={isStackedLayout}
+            testID="detail-row-medicine-name"
+          >
             <Text style={styles.valueBold} testID="medicine-details-name">
               {medicine.name}
             </Text>
-          </View>
+          </DetailFieldRow>
 
           {medicine.shortDescription ? (
-            <View style={styles.row}>
-              <Text style={styles.label}>Category</Text>
+            <DetailFieldRow
+              label="Category"
+              stacked={isStackedLayout}
+              testID="detail-row-category"
+            >
               <Text style={styles.value}>{medicine.shortDescription}</Text>
-            </View>
+            </DetailFieldRow>
           ) : null}
 
-          <View style={styles.row}>
-            <Text style={styles.label}>Dosage Form</Text>
+          <DetailFieldRow
+            label="Dosage Form"
+            stacked={isStackedLayout}
+            testID="detail-row-dosage-form"
+          >
             <View style={styles.badgeRow}>
               <Badge
                 label={medicine.form}
                 variant={medicine.form === 'TABLET' ? 'success' : 'primary'}
+                testID="medicine-details-form-badge"
               />
             </View>
-          </View>
+          </DetailFieldRow>
 
-          <View style={styles.row}>
-            <Text style={styles.label}>Pack Size</Text>
+          <DetailFieldRow
+            label="Pack Size"
+            stacked={isStackedLayout}
+            testID="detail-row-pack-size"
+          >
             <Text style={styles.value}>
               {medicine.packQuantity} {medicine.packUnit.toLowerCase()}
             </Text>
-          </View>
+          </DetailFieldRow>
 
-          <View style={styles.row}>
-            <Text style={styles.label}>Prescription</Text>
+          <DetailFieldRow
+            label="Prescription"
+            stacked={isStackedLayout}
+            isLast={!medicine.barcode}
+            testID="detail-row-prescription"
+          >
             <View style={styles.badgeRow}>
               <Badge
                 label={medicine.prescriptionRequired ? 'Rx Required' : 'OTC'}
                 variant={medicine.prescriptionRequired ? 'warning' : 'secondary'}
+                testID="medicine-details-prescription-badge"
               />
             </View>
-          </View>
+          </DetailFieldRow>
 
           {medicine.barcode ? (
-            <View style={styles.rowLast}>
-              <Text style={styles.label}>Barcode</Text>
+            <DetailFieldRow
+              label="Barcode"
+              stacked={isStackedLayout}
+              isLast
+              testID="detail-row-barcode"
+            >
               <Text style={styles.valueMonospace}>{medicine.barcode}</Text>
-            </View>
+            </DetailFieldRow>
           ) : null}
         </Card>
 
         {/* Composition & Manufacturer */}
         <SectionHeader title="Formulary & Production" />
         <Card style={styles.card}>
-          <View style={styles.row}>
-            <Text style={styles.label}>Composition</Text>
-            <Text style={styles.value}>
+          <DetailFieldRow
+            label="Composition"
+            stacked={isStackedLayout}
+            testID="detail-row-composition"
+          >
+            <Text style={styles.value} testID="medicine-details-composition">
               {medicine.composition?.displayText || 'Standard Formulation'}
             </Text>
-          </View>
+          </DetailFieldRow>
 
-          <View style={styles.row}>
-            <Text style={styles.label}>Manufacturer</Text>
+          <DetailFieldRow
+            label="Manufacturer"
+            stacked={isStackedLayout}
+            isLast={!medicine.mr}
+            testID="detail-row-manufacturer"
+          >
             <Text style={styles.value}>
               {medicine.manufacturer?.name || 'Unknown Producer'}
             </Text>
-          </View>
+          </DetailFieldRow>
 
           {medicine.mr ? (
-            <View style={styles.rowLast}>
-              <Text style={styles.label}>Medical Rep (MR)</Text>
+            <DetailFieldRow
+              label="Medical Rep (MR)"
+              stacked={isStackedLayout}
+              isLast
+              testID="detail-row-mr"
+            >
               <Text style={styles.value}>
                 {medicine.mr.name} {medicine.mr.phone ? `(${medicine.mr.phone})` : ''}
               </Text>
-            </View>
+            </DetailFieldRow>
           ) : null}
         </Card>
 
@@ -491,31 +586,59 @@ export const MedicineDetailsScreen: React.FC = () => {
             <SectionHeader title="Clinical & Safety Information" />
             <Card style={styles.card}>
               {medicine.uses ? (
-                <View style={styles.row}>
-                  <Text style={styles.label}>Indications / Uses</Text>
-                  <Text style={styles.value}>{medicine.uses}</Text>
-                </View>
+                <DetailFieldRow
+                  label="Indications / Uses"
+                  stacked={isStackedLayout}
+                  isLast={
+                    !medicine.directions &&
+                    !medicine.warnings &&
+                    !medicine.storageInstructions
+                  }
+                  testID="detail-row-uses"
+                >
+                  <Text style={styles.value} testID="medicine-details-uses">
+                    {medicine.uses}
+                  </Text>
+                </DetailFieldRow>
               ) : null}
 
               {medicine.directions ? (
-                <View style={styles.row}>
-                  <Text style={styles.label}>Directions</Text>
-                  <Text style={styles.value}>{medicine.directions}</Text>
-                </View>
+                <DetailFieldRow
+                  label="Directions"
+                  stacked={isStackedLayout}
+                  isLast={!medicine.warnings && !medicine.storageInstructions}
+                  testID="detail-row-directions"
+                >
+                  <Text style={styles.value} testID="medicine-details-directions">
+                    {medicine.directions}
+                  </Text>
+                </DetailFieldRow>
               ) : null}
 
               {medicine.warnings ? (
-                <View style={styles.row}>
-                  <Text style={styles.label}>Warnings & Precautions</Text>
-                  <Text style={styles.valueWarning}>{medicine.warnings}</Text>
-                </View>
+                <DetailFieldRow
+                  label="Warnings & Precautions"
+                  stacked={isStackedLayout}
+                  isLast={!medicine.storageInstructions}
+                  testID="detail-row-warnings"
+                >
+                  <Text style={styles.valueWarning} testID="medicine-details-warnings">
+                    {medicine.warnings}
+                  </Text>
+                </DetailFieldRow>
               ) : null}
 
               {medicine.storageInstructions ? (
-                <View style={styles.rowLast}>
-                  <Text style={styles.label}>Storage</Text>
-                  <Text style={styles.value}>{medicine.storageInstructions}</Text>
-                </View>
+                <DetailFieldRow
+                  label="Storage"
+                  stacked={isStackedLayout}
+                  isLast
+                  testID="detail-row-storage"
+                >
+                  <Text style={styles.value} testID="medicine-details-storage">
+                    {medicine.storageInstructions}
+                  </Text>
+                </DetailFieldRow>
               ) : null}
             </Card>
           </>
@@ -595,71 +718,106 @@ const styles = StyleSheet.create({
   },
   row: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: spacing.md,
     paddingVertical: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderLight,
   },
+  rowStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: spacing.xs,
+  },
   rowLast: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: spacing.sm,
+    borderBottomWidth: 0,
   },
   label: {
     fontSize: fontSizes.sm,
+    lineHeight: 20,
     color: colors.textSecondary,
+    textAlign: 'left',
+  },
+  labelColumn: {
+    width: '38%',
+    maxWidth: 156,
+    flexShrink: 0,
+  },
+  labelStacked: {
+    width: '100%',
+  },
+  valueContainer: {
     flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-start',
+  },
+  valueContainerStacked: {
+    flex: 0,
+    width: '100%',
+    alignItems: 'flex-start',
   },
   value: {
     fontSize: fontSizes.sm,
+    lineHeight: 20,
     color: colors.textPrimary,
     fontWeight: fontWeights.medium,
-    textAlign: 'right',
-    flex: 1.5,
+    textAlign: 'left',
+    flexShrink: 1,
+    width: '100%',
   },
   batchValue: {
     fontSize: fontSizes.sm,
+    lineHeight: 20,
     color: colors.textPrimary,
     fontWeight: fontWeights.medium,
-    textAlign: 'right',
-    flex: 1.8,
+    textAlign: 'left',
     flexShrink: 1,
-    flexWrap: 'wrap',
+    width: '100%',
   },
   valueBold: {
     fontSize: fontSizes.sm,
+    lineHeight: 20,
     color: colors.textPrimary,
     fontWeight: fontWeights.bold,
-    textAlign: 'right',
-    flex: 1.5,
+    textAlign: 'left',
+    flexShrink: 1,
+    width: '100%',
   },
   valueMonospace: {
     fontSize: fontSizes.xs,
+    lineHeight: 18,
     color: colors.textSecondary,
     fontFamily: 'monospace',
-    textAlign: 'right',
+    textAlign: 'left',
+    flexShrink: 1,
+    width: '100%',
   },
   valueWarning: {
     fontSize: fontSizes.sm,
+    lineHeight: 20,
     color: colors.error,
     fontWeight: fontWeights.medium,
-    textAlign: 'right',
-    flex: 1.5,
+    textAlign: 'left',
+    flexShrink: 1,
+    width: '100%',
   },
   badgeRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-start',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
   },
   schemeTag: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'flex-start',
     gap: 4,
     backgroundColor: '#FEF3C7',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: borderRadius.sm,
+    maxWidth: '100%',
   },
   schemeTagText: {
     fontSize: 11,

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Dimensions, StyleSheet } from 'react-native';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { MedicineDetailsScreen } from '../src/screens/medicines/MedicineDetailsScreen';
 import { apiClient } from '../src/services/api-client';
@@ -151,5 +152,146 @@ describe('MedicineDetailsScreen Verification', () => {
       expect(screen.getByTestId('commercial-batch-number')).toBeTruthy();
       expect(screen.getByText('ZRST-4246 (Exp: 01 Jun 2028)')).toBeTruthy();
     });
+  });
+
+  it('left-aligns all field values, preserves compact badges, and uses two-column layout on standard widths', async () => {
+    const dimsSpy = jest.spyOn(Dimensions, 'get').mockReturnValue({
+      width: 390,
+      height: 844,
+      scale: 3,
+      fontScale: 1,
+    });
+
+    (apiClient.get as jest.Mock).mockImplementation((url: string) => {
+      if (url.includes('/commercial-details')) {
+        return Promise.resolve({
+          commercialDetails: {
+            id: 'comm-1',
+            mrp: 145,
+            purchaseRate: 102.5,
+            discountPercent: 10,
+            gstPercent: 12,
+            scheme: { description: '10+2' },
+            batch: {
+              id: 'batch-1',
+              batchNumber: 'SYR-901',
+              expiryDate: '2028-09-01T00:00:00.000Z',
+            },
+            privateNotes: 'Priority stock for pediatric cough season',
+          },
+        });
+      }
+      return Promise.resolve({
+        medicine: {
+          id: 'med-1',
+          name: 'Ascoril LS Expectorant Syrup',
+          composition: {
+            id: 'comp-1',
+            displayText:
+              'Levosalbutamol Sulphate 1mg + Ambroxol Hydrochloride 30mg + Guaiphenesin 50mg per 5ml',
+          },
+          form: 'SYRUP',
+          packQuantity: 100,
+          packUnit: 'ML',
+          shortDescription: 'Mucolytic & Bronchodilator Oral Suspension',
+          uses: 'Used in the treatment of productive cough with mucus associated with bronchitis, asthma, and other respiratory tract conditions.',
+          directions:
+            'Shake the bottle well before use. Measure the prescribed dose with the provided measuring cup and take after meals.',
+          warnings:
+            'Use with caution in patients with cardiovascular disorders, hyperthyroidism, or severe renal impairment.',
+          storageInstructions: 'Store in a cool, dry place below 25°C away from direct sunlight.',
+          barcode: '8901234567890',
+          prescriptionRequired: true,
+          manufacturer: { id: 'mfg-1', name: 'Glenmark Pharmaceuticals Ltd.' },
+          mr: { id: 'mr-1', name: 'Amit Sharma', phone: '+919876543210' },
+          active: true,
+        },
+      });
+    });
+
+    try {
+      await render(<MedicineDetailsScreen />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('medicine-details-name')).toBeTruthy();
+        expect(screen.getByTestId('medicine-details-uses')).toBeTruthy();
+      });
+
+      const leftAlignedTestIds = [
+        'commercial-purchase-rate',
+        'commercial-mrp',
+        'commercial-discount',
+        'commercial-gst',
+        'commercial-margin',
+        'commercial-batch-number',
+        'medicine-details-name',
+        'medicine-details-composition',
+        'medicine-details-uses',
+        'medicine-details-directions',
+        'medicine-details-warnings',
+        'medicine-details-storage',
+      ];
+
+      for (const testId of leftAlignedTestIds) {
+        const flatStyle = StyleSheet.flatten(screen.getByTestId(testId).props.style);
+        expect(flatStyle.textAlign).toBe('left');
+      }
+
+      const formBadgeStyle = StyleSheet.flatten(
+        screen.getByTestId('medicine-details-form-badge').props.style,
+      );
+      const rxBadgeStyle = StyleSheet.flatten(
+        screen.getByTestId('medicine-details-prescription-badge').props.style,
+      );
+      expect(formBadgeStyle.alignSelf).toBe('flex-start');
+      expect(rxBadgeStyle.alignSelf).toBe('flex-start');
+
+      const overviewRowStyle = StyleSheet.flatten(
+        screen.getByTestId('detail-row-medicine-name').props.style,
+      );
+      const compositionRowStyle = StyleSheet.flatten(
+        screen.getByTestId('detail-row-composition').props.style,
+      );
+      const usesRowStyle = StyleSheet.flatten(
+        screen.getByTestId('detail-row-uses').props.style,
+      );
+      expect(overviewRowStyle.flexDirection).toBe('row');
+      expect(compositionRowStyle.flexDirection).toBe('row');
+      expect(usesRowStyle.flexDirection).toBe('row');
+    } finally {
+      dimsSpy.mockRestore();
+    }
+  });
+
+  it('stacks label and value vertically on narrow mobile widths without compressing text', async () => {
+    const dimsSpy = jest.spyOn(Dimensions, 'get').mockReturnValue({
+      width: 320,
+      height: 640,
+      scale: 2,
+      fontScale: 1,
+    });
+
+    try {
+      await render(<MedicineDetailsScreen />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('detail-row-medicine-name')).toBeTruthy();
+      });
+
+      const stackedRowIds = [
+        'detail-row-medicine-name',
+        'detail-row-dosage-form',
+        'detail-row-prescription',
+        'detail-row-composition',
+        'detail-row-uses',
+      ];
+
+      for (const testId of stackedRowIds) {
+        const rowStyle = StyleSheet.flatten(screen.getByTestId(testId).props.style);
+        expect(rowStyle.flexDirection).toBe('column');
+      }
+    } finally {
+      dimsSpy.mockRestore();
+    }
   });
 });
