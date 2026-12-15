@@ -142,9 +142,9 @@ export const DashboardScreen: React.FC = () => {
   const fetchRecentlyAdded = useCallback(async () => {
     try {
       const [medRes, mrRes, mfgRes, compRes] = await Promise.allSettled([
-        apiClient.get<{ medicines: PublicMedicine[] }>('/medicines?sortBy=createdAt&sortOrder=desc'),
+        apiClient.get<{ medicines: PublicMedicine[] }>('/medicines?sortBy=createdAt&sortOrder=desc&limit=5'),
         apiClient.get<{ mrs: PublicMr[] }>('/mrs?sortBy=createdAt&sortOrder=desc&limit=5'),
-        apiClient.get<{ manufacturers: PublicManufacturer[] }>('/manufacturers?sortBy=newest'),
+        apiClient.get<{ manufacturers: PublicManufacturer[] }>('/manufacturers?sortBy=newest&limit=5'),
         apiClient.get<{ compositions: PublicComposition[] }>('/compositions?limit=5'),
       ]);
 

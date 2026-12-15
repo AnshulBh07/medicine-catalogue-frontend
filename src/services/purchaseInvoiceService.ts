@@ -12,6 +12,7 @@ import { isValidIsoCalendarDate, parseStrictDecimal } from '../utils/validation.
 import { apiClient } from './api-client';
 
 export const PURCHASE_INVOICE_EXTRACT_TIMEOUT_MS = 60_000;
+export const PURCHASE_INVOICE_CONFIRM_TIMEOUT_MS = 25_000;
 
 export interface InvoiceImageSelection {
   uri: string;
@@ -371,6 +372,7 @@ export const purchaseInvoiceService = {
     return apiClient.post<ConfirmPurchaseInvoiceResponse>(
       '/purchase-invoices/confirm',
       payload,
+      { timeoutMs: PURCHASE_INVOICE_CONFIRM_TIMEOUT_MS },
     );
   },
 

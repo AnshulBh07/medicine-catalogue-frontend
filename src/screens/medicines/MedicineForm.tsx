@@ -830,10 +830,21 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         commercialDetailsDirtyRef.current = false;
       }
 
-      const [mfgRes, mrRes, saltRes] = await Promise.allSettled([
+      const isEditWithId = mode === 'edit' && Boolean(medicineId);
+
+      // Fire independent reference, medicine detail, and commercial detail requests in parallel
+      const [mfgRes, mrRes, saltRes, medicineResult, commercialResult] = await Promise.allSettled([
         apiClient.get<{ manufacturers: PublicManufacturer[] }>('/manufacturers'),
         apiClient.get<{ mrs: PublicMr[] }>('/mrs'),
         apiClient.get<{ salts: PublicSalt[] }>('/salts'),
+        isEditWithId
+          ? apiClient.get<{ medicine: PublicMedicine }>(`/medicines/${medicineId}`)
+          : Promise.resolve(null),
+        isEditWithId
+          ? apiClient.get<{ commercialDetails: PublicCommercialDetails }>(
+              `/medicines/${medicineId}/commercial-details`,
+            )
+          : Promise.resolve(null),
       ]);
 
       if (!isMountedRef.current) return;
@@ -886,10 +897,11 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         }
       }
 
-      if (mode === 'edit' && medicineId) {
-        const medicineRes = await apiClient.get<{ medicine: PublicMedicine }>(`/medicines/${medicineId}`);
-        if (!isMountedRef.current) return;
-        const med = medicineRes?.medicine ?? null;
+      if (isEditWithId) {
+        if (medicineResult.status === 'rejected') {
+          throw medicineResult.reason;
+        }
+        const med = medicineResult.value?.medicine ?? null;
 
         if (!med) {
           throw new Error('Medicine record not found');
@@ -913,39 +925,9 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         setMrId(med.mr?.id || null);
         setMrp(med.mrp !== null && med.mrp !== undefined ? String(med.mrp) : '');
 
-        // Fetch detailed composition if available
-        if (med.composition?.id) {
-          try {
-            const compRes = await apiClient.get<{ composition: PublicComposition }>(
-              `/compositions/${med.composition.id}`,
-            );
-            if (
-              isMountedRef.current &&
-              compRes &&
-              compRes.composition &&
-              Array.isArray(compRes.composition.compositionSalts) &&
-              compRes.composition.compositionSalts.length > 0
-            ) {
-              setSaltRows(
-                compRes.composition.compositionSalts.map((cs, idx) => ({
-                  id: `salt-row-${idx + 1}`,
-                  saltId: cs.salt.id,
-                  name: cs.salt.name,
-                  amount: String(cs.amount),
-                  unit: cs.unit,
-                })),
-              );
-            }
-          } catch {
-            // Keep default salt row if composition detail not available
-          }
-        }
-
-        // Fetch commercial details if accessible
-        try {
-          const commRes = await apiClient.get<{ commercialDetails: PublicCommercialDetails }>(
-            `/medicines/${medicineId}/commercial-details`,
-          );
+        // Apply commercial details result fetched in parallel above
+        if (commercialResult.status === 'fulfilled') {
+          const commRes = commercialResult.value;
           if (isMountedRef.current && commRes && commRes.commercialDetails) {
             const cd = commRes.commercialDetails;
             commercialDetailsLoadedRef.current = true;
@@ -983,7 +965,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               setFieldProvenance((prev) => ({ ...prev, ...batchProv }));
             }
           }
-        } catch (commErr: unknown) {
+        } else {
+          const commErr: unknown = commercialResult.reason;
           const isNotFound =
             (commErr instanceof ApiError && commErr.statusCode === 404) ||
             (typeof commErr === 'object' &&
@@ -996,6 +979,34 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                 ? commErr.message
                 : 'Failed to load commercial details for this medicine.';
             setCommercialLoadError(msg);
+          }
+        }
+
+        // Fetch detailed composition if available (depends on med.composition.id)
+        if (med.composition?.id) {
+          try {
+            const compRes = await apiClient.get<{ composition: PublicComposition }>(
+              `/compositions/${med.composition.id}`,
+            );
+            if (
+              isMountedRef.current &&
+              compRes &&
+              compRes.composition &&
+              Array.isArray(compRes.composition.compositionSalts) &&
+              compRes.composition.compositionSalts.length > 0
+            ) {
+              setSaltRows(
+                compRes.composition.compositionSalts.map((cs, idx) => ({
+                  id: `salt-row-${idx + 1}`,
+                  saltId: cs.salt.id,
+                  name: cs.salt.name,
+                  amount: String(cs.amount),
+                  unit: cs.unit,
+                })),
+              );
+            }
+          } catch {
+            // Keep default salt row if composition detail not available
           }
         }
       }
