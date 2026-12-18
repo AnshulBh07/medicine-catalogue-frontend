@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -500,25 +502,50 @@ export const BatchesScreen: React.FC = () => {
       <Modal
         visible={isAddModalOpen}
         transparent
+        statusBarTranslucent
         animationType="fade"
-        onRequestClose={() => setIsAddModalOpen(false)}
+        onRequestClose={() => {
+          if (!isSubmitting) setIsAddModalOpen(false);
+        }}
         testID="add-batch-modal"
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          enabled={Platform.OS === 'ios'}
+        >
           <Pressable
             style={styles.modalBackdrop}
-            onPress={() => setIsAddModalOpen(false)}
+            onPress={() => {
+              if (!isSubmitting) setIsAddModalOpen(false);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Close add batch modal"
           />
 
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add New Batch</Text>
-              <TouchableOpacity onPress={() => setIsAddModalOpen(false)}>
+              <Text style={styles.modalTitle} accessibilityRole="header">
+                Add New Batch
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  if (!isSubmitting) setIsAddModalOpen(false);
+                }}
+                disabled={isSubmitting}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close add batch modal"
+              >
                 <Icon name="close" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={styles.modalScroll}>
+            <ScrollView
+              contentContainerStyle={styles.modalScroll}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+            >
               {modalError ? (
                 <View style={styles.errorBox}>
                   <Icon name="warning" size={14} color={colors.error} />
@@ -680,7 +707,7 @@ export const BatchesScreen: React.FC = () => {
               />
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </AppScreen>
   );

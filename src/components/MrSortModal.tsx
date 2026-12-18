@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { borderRadius, colors, fontSizes, fontWeights, spacing, theme } from '../theme';
 import { Icon } from './Icon';
 
@@ -78,6 +79,7 @@ export const MrSortModal: React.FC<MrSortModalProps> = ({
   onApply,
   onClose,
 }) => {
+  const insets = useSafeAreaInsets();
   const [selectedSortBy, setSelectedSortBy] = React.useState<MrSortField>(sortBy);
   const [selectedSortOrder, setSelectedSortOrder] = React.useState<MrSortOrder>(sortOrder);
   const prevVisibleRef = React.useRef(visible);
@@ -108,6 +110,7 @@ export const MrSortModal: React.FC<MrSortModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="fade"
       onRequestClose={onClose}
       testID="mr-sort-modal"
@@ -121,11 +124,16 @@ export const MrSortModal: React.FC<MrSortModalProps> = ({
           testID="mr-sort-modal-backdrop"
         />
 
-        <View style={styles.sheet} testID="mr-sort-modal-content">
+        <View
+          style={[styles.sheet, { paddingBottom: Math.max(spacing.md, insets.bottom) }]}
+          testID="mr-sort-modal-content"
+        >
           <View style={styles.header}>
             <View style={styles.headerTitleRow}>
               <Icon name="sort" size={20} color={colors.primary} />
-              <Text style={styles.title}>Sort Medical Representatives</Text>
+              <Text style={styles.title} numberOfLines={1}>
+                Sort Medical Representatives
+              </Text>
             </View>
             <TouchableOpacity
               onPress={onClose}
@@ -153,7 +161,7 @@ export const MrSortModal: React.FC<MrSortModalProps> = ({
                         style={[styles.optionItem, isSelected && styles.optionItemSelected]}
                         onPress={() => handleSelectOption(option.sortBy, option.sortOrder)}
                         accessibilityRole="radio"
-                        accessibilityState={{ selected: isSelected }}
+                        accessibilityState={{ selected: isSelected, checked: isSelected }}
                         accessibilityLabel={`${category.title} ${option.label}`}
                         testID={`mr-sort-option-${option.id}`}
                       >
@@ -184,7 +192,7 @@ export const MrSortModal: React.FC<MrSortModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    backgroundColor: colors.backdrop,
     justifyContent: 'flex-end',
   },
   backdrop: {
@@ -212,11 +220,14 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderLight,
   },
   headerTitleRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    marginRight: spacing.sm,
   },
   title: {
+    flexShrink: 1,
     fontSize: fontSizes.lg,
     fontWeight: fontWeights.bold,
     color: colors.textPrimary,

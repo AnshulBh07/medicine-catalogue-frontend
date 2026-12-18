@@ -354,6 +354,8 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
         <ErrorState
           title="Review Session Unavailable"
           message="No extracted medicine information was found for this review session. Please return to the scanner and capture packaging photos again."
+          actionTitle="Return to Scanner"
+          onRetry={handleBack}
         />
       </AppScreen>
     );
@@ -1190,14 +1192,22 @@ export const OcrReviewScreen: React.FC<OcrReviewScreenProps> = ({
         ) : null}
 
         {reviewSummary.unresolvedCriticalConflicts.length > 0 ? (
-          <View style={styles.criticalAlertBanner} testID="review-critical-conflict-banner">
+          <View
+            style={styles.criticalAlertBanner}
+            testID="review-critical-conflict-banner"
+            accessibilityRole="alert"
+          >
             <Icon name="alert-triangle" size={16} color={colors.errorDark} />
             <Text style={styles.criticalAlertText}>
               {reviewSummary.unresolvedCriticalConflicts.length} critical{' '}
               {reviewSummary.unresolvedCriticalConflicts.length === 1
                 ? 'conflict requires'
                 : 'conflicts require'}{' '}
-              manual resolution before continuing.
+              manual resolution before continuing:{' '}
+              {reviewSummary.unresolvedCriticalConflicts
+                .map((fieldName) => FIELD_DISPLAY_LABELS[fieldName] ?? fieldName)
+                .join(', ')}
+              .
             </Text>
           </View>
         ) : null}

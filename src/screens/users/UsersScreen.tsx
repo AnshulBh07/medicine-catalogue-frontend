@@ -433,7 +433,7 @@ export const UsersScreen: React.FC = () => {
 const styles = StyleSheet.create({
   screenContent: {
     flexGrow: 1,
-    paddingHorizontal: 0,
+    padding: 0,
   },
   topSection: {
     paddingHorizontal: 16,

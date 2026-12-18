@@ -124,6 +124,7 @@ export const UserSortModal: React.FC<UserSortModalProps> = ({
             <TouchableOpacity
               style={styles.closeButton}
               onPress={onClose}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               accessibilityRole="button"
               accessibilityLabel="Close sort popup"
               testID="close-user-sort-modal-button"
@@ -142,22 +143,24 @@ export const UserSortModal: React.FC<UserSortModalProps> = ({
               <View key={category.id} style={styles.categorySection}>
                 <Text style={styles.categoryTitle}>{category.title}</Text>
                 <View style={styles.optionsGroup}>
-                  {category.options.map((option) => {
+                  {category.options.map((option, idx) => {
                     const isSelected = currentKey === option.id;
+                    const isLast = idx === category.options.length - 1;
                     return (
                       <TouchableOpacity
                         key={option.id}
                         style={[
                           styles.optionRow,
                           isSelected && styles.optionRowSelected,
+                          isLast && styles.optionRowLast,
                         ]}
                         onPress={() => handleSelect(option)}
                         accessibilityRole="radio"
-                        accessibilityState={{ selected: isSelected }}
+                        accessibilityState={{ selected: isSelected, checked: isSelected }}
                         accessibilityLabel={`${category.title}: ${option.label}`}
                         testID={`user-sort-option-${option.id}`}
                       >
-                        <View style={styles.radioOuter}>
+                        <View style={[styles.radioOuter, isSelected && styles.radioOuterSelected]}>
                           {isSelected && <View style={styles.radioInner} />}
                         </View>
                         <View style={styles.optionTextContainer}>
@@ -214,7 +217,7 @@ export const UserSortModal: React.FC<UserSortModalProps> = ({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: colors.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
     padding: spacing.md,
@@ -261,7 +264,10 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   closeButton: {
-    padding: spacing.xs,
+    minWidth: 36,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: borderRadius.full,
   },
   scrollArea: {
@@ -293,10 +299,14 @@ const styles = StyleSheet.create({
   optionRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 2,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderLight,
+  },
+  optionRowLast: {
+    borderBottomWidth: 0,
   },
   optionRowSelected: {
     backgroundColor: colors.primaryLighter,
@@ -306,10 +316,13 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 10,
     borderWidth: 2,
-    borderColor: colors.border,
+    borderColor: colors.borderDark,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: spacing.sm + 2,
+  },
+  radioOuterSelected: {
+    borderColor: colors.primary,
   },
   radioInner: {
     width: 10,
@@ -330,7 +343,7 @@ const styles = StyleSheet.create({
     color: colors.primaryDark,
   },
   optionSublabel: {
-    fontSize: fontSizes.xs - 1,
+    fontSize: fontSizes.xs,
     color: colors.textSecondary,
     marginTop: 1,
   },

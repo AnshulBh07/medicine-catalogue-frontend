@@ -476,6 +476,7 @@ export const AddDealScreen: React.FC = () => {
   return (
     <AppScreen
       scrollable={false}
+      contentContainerStyle={{ padding: 0 }}
       headerProps={{
         title: 'Add Medicine Deal',
         subtitle: 'Record commercial agreement with MR',
@@ -485,12 +486,14 @@ export const AddDealScreen: React.FC = () => {
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={false}
         style={{ flex: 1 }}
       >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
         >
           {/* Warning Banner if pending deal exists */}
           {pendingDealWarning ? (
@@ -1056,7 +1059,7 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   entitySelectorPlaceholder: {
-    fontWeight: fontWeights.normal,
+    fontWeight: fontWeights.regular,
     color: '#94A3B8',
   },
   entitySelectorSubtitle: {

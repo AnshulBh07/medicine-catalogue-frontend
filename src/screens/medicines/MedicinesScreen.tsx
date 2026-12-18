@@ -3,6 +3,7 @@ import {
   FlatList,
   Image,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -45,6 +46,7 @@ import type {
   PublicSalt,
 } from '../../types/models';
 import { calculateCommercialMetrics } from '../../utils/commercial.utils';
+import { formatMedicinePackaging } from '../../utils/packaging.utils';
 import type { RootStackParamList } from '../../types/navigation';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
@@ -147,6 +149,13 @@ export const MedicinesScreen: React.FC = () => {
     [sortBy, sortOrder],
   );
 
+  const handleSearchSalts = useCallback(async (query: string): Promise<PublicSalt[]> => {
+    const res = await apiClient.get<{ salts: PublicSalt[] }>(
+      `/salts?search=${encodeURIComponent(query)}&limit=50`,
+    );
+    return Array.isArray(res?.salts) ? res.salts : [];
+  }, []);
+
   const handleSelectSort = (newSortBy: MedicineSortField, newSortOrder: SortOrder) => {
     setSortBy(newSortBy);
     setSortOrder(newSortOrder);
@@ -205,14 +214,15 @@ export const MedicinesScreen: React.FC = () => {
   };
 
   const getStrengthText = (item: PublicMedicine): string => {
-    if (item.packQuantity && item.packUnit) {
-      return `${item.packQuantity} ${item.packUnit.toLowerCase()}`;
+    const formatted = formatMedicinePackaging(item);
+    if (formatted) {
+      return formatted;
     }
     const strengthMatch = item.name.match(/\b(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|%))\b/i);
     if (strengthMatch) {
       return strengthMatch[1];
     }
-    return '10 tablet';
+    return '';
   };
 
   const formatFormLabel = (form: string): string => {
@@ -331,12 +341,12 @@ export const MedicinesScreen: React.FC = () => {
 
           if (!targetSalt) return true;
 
-          // Check structured compositionSalts
+          // Check structured compositionSalts (match by exact saltId when available)
           if (comp && comp.compositionSalts && comp.compositionSalts.length > 0) {
             const hasMatch = comp.compositionSalts.some((cs) => {
-              const saltMatches =
-                cs.salt?.name?.toLowerCase() === targetSalt ||
-                cs.salt?.id === crit.saltId;
+              const saltMatches = crit.saltId
+                ? cs.salt?.id === crit.saltId
+                : cs.salt?.name?.toLowerCase() === targetSalt;
               if (!saltMatches) return false;
               if (!targetStr) return true;
 
@@ -500,6 +510,7 @@ export const MedicinesScreen: React.FC = () => {
                 isNonDefaultSort && styles.headerButtonActive,
               ]}
               onPress={() => setIsSortModalVisible(true)}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               accessibilityRole="button"
               accessibilityLabel={`Sort medicines${isNonDefaultSort ? `, active sort: ${sortBy} ${sortOrder}` : ''}`}
               testID="medicines-sort-button"
@@ -517,6 +528,7 @@ export const MedicinesScreen: React.FC = () => {
                 activeAdvancedFilterCount > 0 && styles.headerButtonActive,
               ]}
               onPress={() => setIsFilterModalVisible(true)}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               accessibilityRole="button"
               accessibilityLabel={`Filter medicines${activeAdvancedFilterCount > 0 ? `, ${activeAdvancedFilterCount} active filters` : ''}`}
               testID="medicines-filter-button"
@@ -544,8 +556,13 @@ export const MedicinesScreen: React.FC = () => {
         style={styles.searchInput}
       />
 
-      {/* Dosage Form Filter Chips (Non-scrollable, all 4 fit screen width) */}
-      <View style={styles.filterRow}>
+      {/* Dosage Form Filter Chips (Horizontally scrollable for narrow screens & large fonts) */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filterScroll}
+        contentContainerStyle={styles.filterRow}
+      >
         {FILTER_OPTIONS.map((option) => {
           const isSelected = selectedFilter === option.id;
           return (
@@ -557,14 +574,16 @@ export const MedicinesScreen: React.FC = () => {
               ]}
               onPress={() => setSelectedFilter(option.id)}
               activeOpacity={0.7}
+              hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
               accessibilityRole="button"
               accessibilityLabel={option.label}
+              accessibilityState={{ selected: isSelected }}
               testID={`filter-chip-${option.id.toLowerCase()}`}
             >
               <Icon
                 name={option.icon}
                 size={14}
-                color={isSelected ? '#085444' : '#64748B'}
+                color={isSelected ? colors.primaryDark : colors.textSecondary}
               />
               <Text
                 style={[
@@ -578,7 +597,49 @@ export const MedicinesScreen: React.FC = () => {
             </TouchableOpacity>
           );
         })}
-      </View>
+      </ScrollView>
+
+      {/* Active Advanced Filter Summary Bar */}
+      {activeAdvancedFilterCount > 0 ? (
+        <View style={styles.activeFiltersBar} testID="medicines-active-filters-bar">
+          <View style={styles.activeFiltersSummary}>
+            <Icon name="filter" size={13} color={colors.primaryDark} />
+            <Text style={styles.activeFiltersText}>
+              {activeAdvancedFilterCount}{' '}
+              {activeAdvancedFilterCount === 1 ? 'filter' : 'filters'} active
+              {` • ${filteredMedicines.length} shown`}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => setAdvancedFilters(INITIAL_ADVANCED_FILTERS)}
+            style={styles.clearActiveFiltersBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Clear active filters"
+            testID="medicines-clear-active-filters"
+          >
+            <Text style={styles.clearActiveFiltersText}>Clear</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {/* Inline Refresh Error Banner (when cached medicines exist) */}
+      {errorMessage && medicines.length > 0 ? (
+        <View style={styles.inlineErrorBanner} accessibilityRole="alert">
+          <Icon name="warning" size={15} color={colors.error} />
+          <Text style={styles.inlineErrorText} numberOfLines={2}>
+            {errorMessage}
+          </Text>
+          <TouchableOpacity
+            onPress={() => void fetchMedicines()}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading medicines"
+          >
+            <Text style={styles.inlineErrorRetry}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {/* Medicine Cards List */}
       {isLoading && medicines.length === 0 ? (
@@ -592,6 +653,7 @@ export const MedicinesScreen: React.FC = () => {
         />
       ) : filteredMedicines.length === 0 ? (
         <EmptyState
+          iconName="medicines"
           title="No medicines found"
           description="No medicines in the catalogue match the selected filter criteria."
           actionTitle={
@@ -612,6 +674,8 @@ export const MedicinesScreen: React.FC = () => {
           style={styles.listContainer}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={7}
@@ -620,8 +684,8 @@ export const MedicinesScreen: React.FC = () => {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              colors={['#085444']}
-              tintColor="#085444"
+              colors={[colors.primaryDark]}
+              tintColor={colors.primaryDark}
             />
           }
           renderItem={({ item: medicine }) => {
@@ -687,8 +751,14 @@ export const MedicinesScreen: React.FC = () => {
                         {formLabel}
                       </Text>
                     </View>
-                    <Text style={styles.metaBullet}>•</Text>
-                    <Text style={styles.strengthText}>{strength}</Text>
+                    {strength ? (
+                      <>
+                        <Text style={styles.metaBullet}>•</Text>
+                        <Text style={styles.strengthText} numberOfLines={1}>
+                          {strength}
+                        </Text>
+                      </>
+                    ) : null}
                   </View>
                 </View>
 
@@ -720,6 +790,7 @@ export const MedicinesScreen: React.FC = () => {
         manufacturers={manufacturers}
         mrs={mrs}
         salts={salts}
+        onSearchSalts={handleSearchSalts}
         maxPriceLimit={maxCataloguePrice}
       />
 
@@ -777,12 +848,15 @@ const styles = StyleSheet.create({
   searchInput: {
     marginBottom: spacing.sm,
   },
+  filterScroll: {
+    flexGrow: 0,
+    marginBottom: spacing.md,
+  },
   filterRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 4,
-    marginBottom: spacing.md,
+    gap: spacing.xs + 2,
+    paddingVertical: 2,
   },
   filterChip: {
     flexDirection: 'row',
@@ -792,23 +866,77 @@ const styles = StyleSheet.create({
     borderRadius: borderRadius.full,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    gap: 4,
+    minHeight: 38,
+    paddingVertical: 7,
+    paddingHorizontal: spacing.md,
+    gap: 5,
     ...theme.shadows.sm,
   },
   filterChipSelected: {
-    backgroundColor: '#E6F4EA',
-    borderColor: '#085444',
+    backgroundColor: colors.primaryLight,
+    borderColor: colors.primaryDark,
   },
   filterChipText: {
-    fontSize: 11.5,
+    fontSize: fontSizes.xs + 1,
     fontWeight: fontWeights.medium,
-    color: '#334155',
+    color: colors.textSecondary,
   },
   filterChipTextSelected: {
-    color: '#085444',
+    color: colors.primaryDark,
     fontWeight: fontWeights.bold,
+  },
+  activeFiltersBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.primaryLighter,
+    borderWidth: 1,
+    borderColor: colors.primaryLight,
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    marginBottom: spacing.sm,
+  },
+  activeFiltersSummary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    flex: 1,
+  },
+  activeFiltersText: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.semibold,
+    color: colors.primaryDark,
+  },
+  clearActiveFiltersBtn: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+  },
+  clearActiveFiltersText: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.bold,
+    color: colors.primary,
+  },
+  inlineErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.errorLight,
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  inlineErrorText: {
+    flex: 1,
+    fontSize: fontSizes.xs,
+    color: colors.errorDark,
+  },
+  inlineErrorRetry: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.bold,
+    color: colors.errorDark,
+    textDecorationLine: 'underline',
   },
   listContainer: {
     flex: 1,
@@ -876,6 +1004,7 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
   },
   strengthText: {
+    flexShrink: 1,
     fontSize: fontSizes.xs,
     fontWeight: fontWeights.medium,
     color: colors.textSecondary,

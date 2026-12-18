@@ -139,6 +139,7 @@ export const ManufacturerDetailsModal: React.FC<ManufacturerDetailsModalProps> =
             </View>
             <TouchableOpacity
               onPress={onClose}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               style={styles.closeButton}
               accessibilityRole="button"
               accessibilityLabel="Close details modal"
@@ -159,12 +160,18 @@ export const ManufacturerDetailsModal: React.FC<ManufacturerDetailsModalProps> =
                 <Text style={styles.loadingText}>Loading manufacturer details...</Text>
               </View>
             ) : error && !manufacturer ? (
-              <View style={styles.errorContainer}>
+              <View style={styles.errorContainer} accessibilityRole="alert">
                 <Icon name="warning" size={20} color={colors.error} />
                 <Text style={styles.errorText}>{error}</Text>
               </View>
             ) : manufacturer ? (
               <>
+                {error ? (
+                  <View style={styles.errorContainer} accessibilityRole="alert">
+                    <Icon name="warning" size={18} color={colors.error} />
+                    <Text style={styles.errorText}>{error}</Text>
+                  </View>
+                ) : null}
                 {/* Admin Quick Action Bar */}
                 {isAdmin ? (
                   <View style={styles.adminActionBar}>

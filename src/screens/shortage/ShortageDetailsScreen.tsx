@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
@@ -768,30 +769,47 @@ export const ShortageDetailsScreen: React.FC = () => {
       <Modal
         visible={showEditQtyModal}
         transparent
+        statusBarTranslucent
         animationType="slide"
         onRequestClose={() => {
           if (!isSavingEdit) setShowEditQtyModal(false);
         }}
       >
-        <Pressable
+        <KeyboardAvoidingView
           style={styles.modalOverlay}
-          onPress={() => {
-            if (!isSavingEdit) setShowEditQtyModal(false);
-          }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          enabled={Platform.OS === 'ios'}
         >
-          <Pressable style={styles.modalContent} onPress={(e) => e.stopPropagation()}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              if (!isSavingEdit) setShowEditQtyModal(false);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Close edit quantity modal"
+          />
+          <View style={[styles.modalContent, { maxHeight: '88%' }]}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Edit Quantity & Note</Text>
+              <Text style={styles.modalTitle} accessibilityRole="header">
+                Edit Quantity & Note
+              </Text>
               <TouchableOpacity
                 onPress={() => {
                   if (!isSavingEdit) setShowEditQtyModal(false);
                 }}
                 disabled={isSavingEdit}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close edit quantity modal"
               >
                 <Icon name="close" size={22} color="#64748B" />
               </TouchableOpacity>
             </View>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+            >
 
             {/* Current Quantity input */}
             <Text style={styles.editModalLabel}>Current Quantity (Available)</Text>
@@ -927,12 +945,15 @@ export const ShortageDetailsScreen: React.FC = () => {
               testID="edit-qty-note-input"
             />
 
+            </ScrollView>
             <View style={styles.modalActionsRow}>
               <TouchableOpacity
                 style={styles.modalCancelBtn}
                 onPress={() => setShowEditQtyModal(false)}
                 disabled={isSavingEdit}
                 activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel"
               >
                 <Text style={styles.modalCancelBtnText}>Cancel</Text>
               </TouchableOpacity>
@@ -942,6 +963,8 @@ export const ShortageDetailsScreen: React.FC = () => {
                 onPress={handleSaveQuantityAndNote}
                 disabled={isSavingEdit}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Save quantity and note"
                 testID="save-edit-qty-btn"
               >
                 {isSavingEdit ? (
@@ -951,8 +974,8 @@ export const ShortageDetailsScreen: React.FC = () => {
                 )}
               </TouchableOpacity>
             </View>
-          </Pressable>
-        </Pressable>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </AppScreen>
   );
@@ -961,6 +984,7 @@ export const ShortageDetailsScreen: React.FC = () => {
 const styles = StyleSheet.create({
   screenContainer: {
     flexGrow: 1,
+    padding: 0,
     paddingHorizontal: 16,
   },
   scrollContent: {

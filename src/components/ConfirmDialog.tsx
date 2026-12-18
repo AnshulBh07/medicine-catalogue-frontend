@@ -58,20 +58,23 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="fade"
-      onRequestClose={onCancel}
+      onRequestClose={loading ? undefined : onCancel}
       testID={testID}
     >
       <View style={styles.overlay}>
         <Pressable
           style={styles.backdrop}
-          onPress={onCancel}
+          onPress={loading ? undefined : onCancel}
           accessibilityRole="button"
           accessibilityLabel="Close dialog"
           testID={testID ? `${testID}-backdrop` : undefined}
         />
         <View style={styles.dialog} testID={testID ? `${testID}-content` : undefined}>
-          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.title} accessibilityRole="header">
+            {title}
+          </Text>
           <Text style={styles.message}>{message}</Text>
           <View style={styles.buttonRow}>
             <Button
@@ -141,9 +144,11 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   cancelButton: {
-    minWidth: 80,
+    minWidth: 84,
+    minHeight: 44,
   },
   confirmButton: {
-    minWidth: 100,
+    minWidth: 104,
+    minHeight: 44,
   },
 });

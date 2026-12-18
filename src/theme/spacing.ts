@@ -36,6 +36,11 @@ export const componentHeights = {
   badge: 24,
 };
 
+export const touchTarget = {
+  min: 44,
+  comfortable: 48,
+};
+
 export const iconSizes = {
   xs: 14,
   sm: 18,

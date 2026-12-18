@@ -1,15 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Animated,
   Dimensions,
   Easing,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
   StyleSheet,
-  View,
+  useWindowDimensions,
 } from 'react-native';
-import { borderRadius, spacing } from '../../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { borderRadius, colors, spacing } from '../../theme';
 
 export interface SelectionBottomSheetModalProps {
   visible: boolean;
@@ -26,6 +29,23 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
   children,
   testID = 'selection-bottom-sheet-modal',
 }) => {
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const effectiveHeight = windowHeight || SCREEN_HEIGHT;
+  const [reduceMotion, setReduceMotion] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(enabled);
+      })
+      .catch(() => undefined);
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const [modalVisible, setModalVisible] = useState(visible);
   const modalVisibleRef = useRef(visible);
   modalVisibleRef.current = modalVisible;
@@ -63,13 +83,13 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
       const openAnim = Animated.sequence([
         Animated.timing(backdropAnim, {
           toValue: 1,
-          duration: 180,
+          duration: reduceMotion ? 0 : 140,
           easing: Easing.out(Easing.ease),
           useNativeDriver: true,
         }),
         Animated.timing(panelAnim, {
           toValue: 1,
-          duration: 250,
+          duration: reduceMotion ? 0 : 210,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
@@ -93,13 +113,13 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
       const closeAnim = Animated.sequence([
         Animated.timing(panelAnim, {
           toValue: 0,
-          duration: 220,
+          duration: reduceMotion ? 0 : 180,
           easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(backdropAnim, {
           toValue: 0,
-          duration: 150,
+          duration: reduceMotion ? 0 : 130,
           easing: Easing.in(Easing.ease),
           useNativeDriver: true,
         }),
@@ -107,10 +127,10 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
 
       activeAnimationRef.current = closeAnim;
       closeAnim.start(({ finished }) => {
+        isClosingRef.current = false;
+        activeAnimationRef.current = null;
         if (isMountedRef.current && finished) {
           setModalVisible(false);
-          isClosingRef.current = false;
-          activeAnimationRef.current = null;
         }
       });
     }
@@ -121,10 +141,10 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
     return null;
   }
 
-  // Panel translates vertically from SCREEN_HEIGHT (0) to 0 (1)
+  // Panel translates vertically from effectiveHeight (0) to 0 (1)
   const panelTranslateY = panelAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [SCREEN_HEIGHT, 0],
+    outputRange: [effectiveHeight, 0],
   });
 
   return (
@@ -136,7 +156,11 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
       statusBarTranslucent
       testID={testID}
     >
-      <View style={styles.modalContainer}>
+      <KeyboardAvoidingView
+        style={styles.modalContainer}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
+      >
         {/* Layer 1: Dark Backdrop - completely stationary, edge-to-edge, opacity animation ONLY */}
         <Animated.View
           style={[
@@ -163,16 +187,16 @@ export const SelectionBottomSheetModal: React.FC<SelectionBottomSheetModalProps>
           style={[
             styles.modalContent,
             {
+              paddingBottom: Math.max(spacing.md, insets.bottom + spacing.sm),
               transform: [{ translateY: panelTranslateY }],
             },
           ]}
           renderToHardwareTextureAndroid={true}
-          onStartShouldSetResponder={() => true}
           testID={`${testID}-content`}
         >
           {children}
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -188,14 +212,13 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    backgroundColor: colors.backdrop,
   },
   modalContent: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderTopLeftRadius: borderRadius.xl,
     borderTopRightRadius: borderRadius.xl,
     maxHeight: '80%',
     padding: spacing.md,
-    paddingBottom: Platform.OS === 'ios' ? 40 : spacing.md,
   },
 });

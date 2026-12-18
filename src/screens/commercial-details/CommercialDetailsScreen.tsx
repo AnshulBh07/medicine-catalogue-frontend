@@ -191,10 +191,18 @@ export const CommercialDetailsScreen: React.FC = () => {
       />
 
       {/* 2. Filter Chips */}
-      <View style={styles.filtersRow}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0, marginBottom: spacing.sm }}
+        contentContainerStyle={styles.filtersRow}
+      >
         <TouchableOpacity
           style={[styles.filterPill, filter === 'all' && styles.filterPillActive]}
           onPress={() => setFilter('all')}
+          accessibilityRole="button"
+          accessibilityLabel={`All Medicines, ${stats.total}`}
+          accessibilityState={{ selected: filter === 'all' }}
           testID="filter-all-commercial"
         >
           <Text style={[styles.filterPillText, filter === 'all' && styles.filterPillTextActive]}>
@@ -205,6 +213,9 @@ export const CommercialDetailsScreen: React.FC = () => {
         <TouchableOpacity
           style={[styles.filterPill, filter === 'has_commercials' && styles.filterPillActive]}
           onPress={() => setFilter('has_commercials')}
+          accessibilityRole="button"
+          accessibilityLabel={`Commercial Added, ${stats.withCommercial}`}
+          accessibilityState={{ selected: filter === 'has_commercials' }}
           testID="filter-has-commercial"
         >
           <Text
@@ -220,6 +231,9 @@ export const CommercialDetailsScreen: React.FC = () => {
         <TouchableOpacity
           style={[styles.filterPill, filter === 'missing_commercials' && styles.filterPillActive]}
           onPress={() => setFilter('missing_commercials')}
+          accessibilityRole="button"
+          accessibilityLabel={`Missing Commercials, ${stats.missing}`}
+          accessibilityState={{ selected: filter === 'missing_commercials' }}
           testID="filter-missing-commercial"
         >
           <Text
@@ -231,7 +245,7 @@ export const CommercialDetailsScreen: React.FC = () => {
             Missing ({stats.missing})
           </Text>
         </TouchableOpacity>
-      </View>
+      </ScrollView>
 
       {/* 3. Medicines List */}
       <View style={styles.listWrapper}>

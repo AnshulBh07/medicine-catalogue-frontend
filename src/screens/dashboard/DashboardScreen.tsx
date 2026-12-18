@@ -468,6 +468,7 @@ export const DashboardScreen: React.FC = () => {
                   ? `Notifications, ${unreadCount} unread`
                   : 'Notifications'
               }
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               style={styles.notificationButton}
               onPress={() => navigation.navigate('Notifications')}
               testID="dashboard-notification-bell"
@@ -492,6 +493,7 @@ export const DashboardScreen: React.FC = () => {
               activeOpacity={0.7}
               accessibilityRole="button"
               accessibilityLabel="Account menu"
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               style={styles.headerAvatarButton}
               testID="dashboard-avatar-button"
             >
@@ -584,6 +586,7 @@ export const DashboardScreen: React.FC = () => {
             style={[styles.statusCol, styles.statusColLocation]}
             onPress={handleLocationPress}
             activeOpacity={0.7}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
             accessibilityRole="button"
             accessibilityLabel={`Location: ${location.locationName}. Tap to update location`}
             testID="dashboard-status-location"
@@ -800,6 +803,8 @@ export const DashboardScreen: React.FC = () => {
                 style={styles.recentlyAddedItem}
                 onPress={item.onPress}
                 activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.title}, ${item.tag}`}
               >
                 <View style={[styles.recentlyAddedIconSquare, { backgroundColor: item.iconBg }]}>
                   {item.initials ? (
@@ -923,7 +928,7 @@ const styles = StyleSheet.create({
   headerSubtitle: {
     fontSize: 12.5,
     color: '#A7D7C5',
-    fontWeight: fontWeights.normal,
+    fontWeight: fontWeights.regular,
     marginTop: 2,
   },
   headerRightActions: {
@@ -958,7 +963,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 3,
     borderWidth: 1.5,
-    borderColor: '#047857',
+    borderColor: '#134636',
   },
   notificationBadgeText: {
     color: '#FFFFFF',
@@ -1103,17 +1108,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   statusPrimaryText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: fontWeights.bold,
     color: '#0F172A',
     letterSpacing: -0.2,
-    lineHeight: 13,
+    lineHeight: 14,
   },
   statusSecondaryText: {
-    fontSize: 9,
-    fontWeight: fontWeights.normal,
+    fontSize: 10.5,
+    fontWeight: fontWeights.regular,
     color: '#64748B',
-    lineHeight: 11,
+    lineHeight: 13,
     marginTop: 1.5,
   },
   statusWeatherTempText: {
@@ -1121,20 +1126,20 @@ const styles = StyleSheet.create({
     fontWeight: fontWeights.bold,
     color: '#0F172A',
     letterSpacing: -0.2,
-    lineHeight: 14,
+    lineHeight: 15,
   },
   statusLocationLabel: {
-    fontSize: 9,
-    fontWeight: fontWeights.normal,
+    fontSize: 10.5,
+    fontWeight: fontWeights.regular,
     color: '#64748B',
-    lineHeight: 11,
+    lineHeight: 13,
   },
   statusLocationText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: fontWeights.bold,
     color: '#065F46',
     letterSpacing: -0.2,
-    lineHeight: 13,
+    lineHeight: 14,
     marginTop: 1.5,
   },
   statusColDivider: {
@@ -1191,11 +1196,11 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   quickCardSubtitle: {
-    fontSize: 9.5,
+    fontSize: 11,
     color: '#64748B',
-    marginTop: 2,
+    marginTop: 3,
     textAlign: 'left',
-    lineHeight: 13,
+    lineHeight: 14,
   },
   quickCardArrowCircle: {
     width: 20,

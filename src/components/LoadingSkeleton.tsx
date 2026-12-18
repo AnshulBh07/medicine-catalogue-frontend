@@ -1,5 +1,8 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
+  Animated,
+  Platform,
   StyleSheet,
   View,
   type StyleProp,
@@ -22,15 +25,59 @@ export const Skeleton: React.FC<SkeletonProps> = ({
   style,
   testID,
 }) => {
+  const pulse = useRef(new Animated.Value(0.65)).current;
+  const [reduceMotion, setReduceMotion] = useState(true);
+  const isTest = typeof process !== 'undefined' && process.env.NODE_ENV === 'test';
+
+  useEffect(() => {
+    if (isTest) return;
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(enabled);
+      })
+      .catch(() => {
+        if (mounted) setReduceMotion(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [isTest]);
+
+  useEffect(() => {
+    if (isTest || reduceMotion) {
+      pulse.setValue(0.85);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 1,
+          duration: 750,
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+        Animated.timing(pulse, {
+          toValue: 0.45,
+          duration: 750,
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isTest, reduceMotion, pulse]);
+
   return (
-    <View
+    <Animated.View
       testID={testID}
+      accessible={false}
       style={[
         styles.skeleton,
         {
           width: width as ViewStyle['width'],
           height,
           borderRadius: radius,
+          opacity: isTest ? 1 : pulse,
         },
         style,
       ]}

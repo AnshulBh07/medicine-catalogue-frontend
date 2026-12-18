@@ -7,7 +7,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { fontWeights } from '../theme';
+import { colors, fontSizes, fontWeights, spacing } from '../theme';
 
 import { Icon, type IconName } from './Icon';
 
@@ -29,7 +29,7 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
   style,
   testID,
   icon,
-  iconColor = '#0F172A',
+  iconColor = colors.textPrimary,
   actionIcon,
 }) => {
   return (
@@ -40,19 +40,21 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
             <Icon name={icon} size={18} color={iconColor} />
           </View>
         ) : null}
-        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.title} accessibilityRole="header">
+          {title}
+        </Text>
       </View>
       {actionTitle && onAction ? (
         <TouchableOpacity
           onPress={onAction}
           accessibilityRole="button"
           accessibilityLabel={actionTitle}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           style={styles.actionButton}
         >
           <Text style={styles.actionText}>{actionTitle}</Text>
           {actionIcon ? (
-            <Icon name={actionIcon} size={13} color="#15803D" />
+            <Icon name={actionIcon} size={13} color={colors.primary} />
           ) : null}
         </TouchableOpacity>
       ) : null}
@@ -65,32 +67,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingVertical: 6,
-    marginBottom: 4,
+    marginBottom: spacing.xs,
   },
   titleRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
   },
   iconContainer: {
-    marginRight: 8,
+    marginRight: spacing.sm,
     justifyContent: 'center',
     alignItems: 'center',
   },
   title: {
-    fontSize: 18,
+    flexShrink: 1,
+    fontSize: fontSizes.md,
     fontWeight: fontWeights.bold,
-    color: '#0F172A',
+    color: colors.textPrimary,
     letterSpacing: -0.2,
   },
   actionButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    minHeight: 36,
+    gap: spacing.xs,
   },
   actionText: {
-    fontSize: 13.5,
+    fontSize: fontSizes.sm,
     fontWeight: fontWeights.semibold,
-    color: '#15803D',
+    color: colors.primary,
   },
 });

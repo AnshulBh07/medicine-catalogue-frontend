@@ -9,7 +9,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing } from '../theme';
 import { AppHeader, type AppHeaderProps } from './AppHeader';
 
@@ -23,6 +23,7 @@ export interface AppScreenProps {
   style?: StyleProp<ViewStyle>;
   contentContainerStyle?: StyleProp<ViewStyle>;
   backgroundColor?: string;
+  scrollRef?: React.RefObject<ScrollView | null>;
   testID?: string;
 }
 
@@ -36,10 +37,13 @@ export const AppScreen: React.FC<AppScreenProps> = ({
   style,
   contentContainerStyle,
   backgroundColor = colors.background,
+  scrollRef,
   testID,
 }) => {
   const hasDarkHeader = Boolean(headerProps);
   const safeAreaBg = hasDarkHeader ? colors.headerBackground : backgroundColor;
+  const insets = useSafeAreaInsets();
+  const extraBottomInset = hasDarkHeader ? Math.max(0, insets.bottom) : 0;
 
   return (
     <SafeAreaView
@@ -59,9 +63,15 @@ export const AppScreen: React.FC<AppScreenProps> = ({
       >
         {scrollable ? (
           <ScrollView
+            ref={scrollRef}
             style={styles.flex}
-            contentContainerStyle={[styles.scrollContent, contentContainerStyle]}
+            contentContainerStyle={[
+              styles.scrollContent,
+              extraBottomInset > 0 && { paddingBottom: spacing.base + extraBottomInset },
+              contentContainerStyle,
+            ]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
             refreshControl={
               onRefresh ? (

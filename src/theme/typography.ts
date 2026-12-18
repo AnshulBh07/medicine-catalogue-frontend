@@ -12,6 +12,7 @@ export const fontSizes = {
 };
 
 export const fontWeights: { [key: string]: TextStyle['fontWeight'] } = {
+  normal: '400',
   regular: '400',
   medium: '500',
   semibold: '600',

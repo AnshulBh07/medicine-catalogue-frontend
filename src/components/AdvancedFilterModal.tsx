@@ -16,6 +16,7 @@ import { Button } from './Button';
 import { DropdownSelect } from './DropdownSelect';
 import { DualRangeSlider } from './DualRangeSlider';
 import { Icon } from './Icon';
+import { SearchableSaltSelect } from './SearchableSaltSelect';
 
 export interface SaltStrengthFilterItem {
   id: string; // unique row id for keys
@@ -102,6 +103,7 @@ export interface AdvancedFilterModalProps {
   manufacturers?: PublicManufacturer[];
   mrs?: PublicMr[];
   salts?: PublicSalt[];
+  onSearchSalts?: (query: string) => Promise<PublicSalt[]>;
   minPriceLimit?: number;
   maxPriceLimit?: number;
 }
@@ -114,6 +116,7 @@ export const AdvancedFilterModal: React.FC<AdvancedFilterModalProps> = ({
   manufacturers = [],
   mrs = [],
   salts = [],
+  onSearchSalts,
   minPriceLimit = 0,
   maxPriceLimit = 5000,
 }) => {
@@ -151,13 +154,16 @@ export const AdvancedFilterModal: React.FC<AdvancedFilterModalProps> = ({
     }
   }, [visible, filters]);
 
-  // Combine DB salts with reference catalogue salts
-  const availableSalts: string[] = Array.from(
-    new Set([
-      ...salts.map((s) => s.name),
-      ...CATALOGUE_SALTS_DATA.map((s) => s.name),
-    ]),
-  ).sort();
+  // Deduplicate real catalogue salts by id (preserving existing identifiers only)
+  const existingSalts = React.useMemo(() => {
+    const byId = new Map<string, PublicSalt>();
+    for (const s of salts) {
+      if (s?.id && s?.name && !byId.has(s.id)) {
+        byId.set(s.id, s);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [salts]);
 
   const getStrengthsForSalt = (saltName: string): string[] => {
     const found = CATALOGUE_SALTS_DATA.find(
@@ -188,29 +194,44 @@ export const AdvancedFilterModal: React.FC<AdvancedFilterModalProps> = ({
     setOpenDropdown(null);
   };
 
-  // Update paired Salt + Strength row
-  const handleUpdateSaltRow = (
-    index: number,
-    field: 'saltName' | 'strength',
-    value: string,
-  ) => {
+  // Select an existing salt (with its real saltId) for a paired Salt + Strength row
+  const handleSelectSaltForRow = (index: number, selected: { id: string; name: string }) => {
     setDraft((prev) => {
       const updated = [...prev.saltCriteria];
-      if (field === 'saltName') {
-        const saltObj = salts.find((s) => s.name.toLowerCase() === value.toLowerCase());
-        updated[index] = {
-          ...updated[index],
-          saltName: value,
-          saltId: saltObj ? saltObj.id : value,
-          // Reset strength if salt changed
-          strength: '',
-        };
-      } else {
-        updated[index] = {
-          ...updated[index],
-          strength: value,
-        };
-      }
+      updated[index] = {
+        ...updated[index],
+        saltId: selected.id,
+        saltName: selected.name,
+        strength: '',
+      };
+      return { ...prev, saltCriteria: updated };
+    });
+    setOpenDropdown(null);
+  };
+
+  // Clear selected salt on a paired Salt + Strength row
+  const handleClearSaltForRow = (index: number) => {
+    setDraft((prev) => {
+      const updated = [...prev.saltCriteria];
+      updated[index] = {
+        ...updated[index],
+        saltId: '',
+        saltName: '',
+        strength: '',
+      };
+      return { ...prev, saltCriteria: updated };
+    });
+    setOpenDropdown(null);
+  };
+
+  // Update strength on a paired Salt + Strength row
+  const handleUpdateSaltStrength = (index: number, value: string) => {
+    setDraft((prev) => {
+      const updated = [...prev.saltCriteria];
+      updated[index] = {
+        ...updated[index],
+        strength: value,
+      };
       return { ...prev, saltCriteria: updated };
     });
     setOpenDropdown(null);
@@ -222,9 +243,9 @@ export const AdvancedFilterModal: React.FC<AdvancedFilterModalProps> = ({
   };
 
   const handleApply = () => {
-    // Filter out empty salt rows
+    // Only submit rows with a valid existing salt identifier selected
     const cleanedSaltCriteria = draft.saltCriteria.filter(
-      (s) => s.saltName.trim().length > 0,
+      (s) => s.saltId.trim().length > 0 && s.saltName.trim().length > 0,
     );
     onApply({
       ...draft,
@@ -337,9 +358,7 @@ export const AdvancedFilterModal: React.FC<AdvancedFilterModalProps> = ({
 
                   {draft.saltCriteria.map((item, index) => {
                     const strengthsForThisSalt = getStrengthsForSalt(item.saltName);
-                    const saltDropdownKey = `salt-${index}`;
                     const strengthDropdownKey = `strength-${index}`;
-                    const isSaltOpen = openDropdown === saltDropdownKey;
                     const isStrengthOpen = openDropdown === strengthDropdownKey;
 
                     return (
@@ -348,28 +367,23 @@ export const AdvancedFilterModal: React.FC<AdvancedFilterModalProps> = ({
                         style={[
                           styles.saltCriterionCard,
                           {
-                            zIndex: isSaltOpen || isStrengthOpen ? 50 : 1,
+                            zIndex: isStrengthOpen ? 50 : 1,
                           },
                         ]}
                       >
                         <View style={styles.saltRowInputs}>
-                          {/* Salt Selector */}
+                          {/* Searchable Salt Selector */}
                           <View style={styles.saltCol}>
-                            <DropdownSelect
+                            <SearchableSaltSelect
                               label="Salt"
-                              placeholder="Select Salt"
-                              options={availableSalts.map((s) => ({
-                                label: s,
-                                value: s,
-                              }))}
-                              selectedValue={item.saltName || null}
-                              onSelect={(val) => {
-                                handleUpdateSaltRow(index, 'saltName', val || '');
-                              }}
-                              isOpen={isSaltOpen}
-                              onToggle={() => toggleDropdown(saltDropdownKey)}
+                              placeholder="Search Salt"
+                              salts={existingSalts}
+                              selectedSaltId={item.saltId}
+                              selectedSaltName={item.saltName}
+                              onSelect={(selected) => handleSelectSaltForRow(index, selected)}
+                              onClear={() => handleClearSaltForRow(index)}
+                              onSearchSalts={onSearchSalts}
                               size="small"
-                              maxHeight={160}
                               testID={`salt-select-${index}`}
                             />
                           </View>
@@ -388,15 +402,15 @@ export const AdvancedFilterModal: React.FC<AdvancedFilterModalProps> = ({
                               ]}
                               selectedValue={item.strength || ''}
                               onSelect={(val) => {
-                                handleUpdateSaltRow(index, 'strength', val || '');
+                                handleUpdateSaltStrength(index, val || '');
                               }}
                               isOpen={isStrengthOpen}
                               onToggle={() => {
-                                if (item.saltName) {
+                                if (item.saltId) {
                                   toggleDropdown(strengthDropdownKey);
                                 }
                               }}
-                              disabled={!item.saltName}
+                              disabled={!item.saltId}
                               size="small"
                               maxHeight={160}
                               testID={`strength-select-${index}`}

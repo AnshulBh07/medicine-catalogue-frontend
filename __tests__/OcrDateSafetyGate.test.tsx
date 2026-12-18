@@ -869,7 +869,7 @@ describe('Phase G.2: Deterministic Date Safety Gate (Mobile Defence-in-Depth, Re
       fireEvent.changeText(manualView.getByTestId('input-salt-amount-0'), '650');
       fireEvent.changeText(manualView.getByTestId('select-manufacturer'), 'Micro Labs');
       fireEvent.changeText(manualView.getByTestId('input-mrp'), '34.15');
-      fireEvent.changeText(manualView.getByTestId('input-pack-quantity'), '15');
+      fireEvent.changeText(manualView.getByTestId('input-units-per-strip'), '15');
     });
 
     await act(async () => {

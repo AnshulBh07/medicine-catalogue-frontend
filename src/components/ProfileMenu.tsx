@@ -5,6 +5,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -12,7 +13,8 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { borderRadius, colors, fontWeights, theme } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { borderRadius, colors, fontWeights, spacing, theme } from '../theme';
 import type { PublicUser } from '../types/models';
 import { Avatar } from './Avatar';
 import { Icon } from './Icon';
@@ -44,6 +46,7 @@ export const ProfileMenu: React.FC<ProfileMenuProps> = ({
   style,
   testID = 'profile-menu',
 }) => {
+  const insets = useSafeAreaInsets();
   const [modalVisible, setModalVisible] = useState(visible);
   const animValue = useRef(new Animated.Value(visible ? 1 : 0)).current;
 
@@ -176,6 +179,8 @@ export const ProfileMenu: React.FC<ProfileMenuProps> = ({
           style={[
             styles.menuCard,
             {
+              paddingTop: Math.max(spacing.lg, insets.top + spacing.sm),
+              paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.md),
               transform: [{ translateX: drawerTranslateX }],
             },
             style,
@@ -193,105 +198,107 @@ export const ProfileMenu: React.FC<ProfileMenuProps> = ({
             </View>
             <TouchableOpacity
               onPress={handleClose}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               accessibilityRole="button"
               accessibilityLabel="Close menu"
               style={styles.drawerCloseButton}
             >
-              <Icon name="close" size={18} color="#64748B" />
+              <Icon name="close" size={18} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
-          {/* User Header Section */}
-          <View style={styles.userHeader}>
-            <Avatar
-              imageUrl={user?.profileImageUrl}
-              initials={initials}
-              size="sm"
-              colorVariant="green"
-              testID={`${testID}-user-avatar`}
-            />
-            <View style={styles.userInfo}>
-              <Text style={styles.userName} numberOfLines={1}>
-                {user?.name ?? 'User'}
-              </Text>
-              <Text style={styles.userRole} numberOfLines={1}>
-                {roleDisplay}
-              </Text>
+          <ScrollView showsVerticalScrollIndicator={false}>
+            {/* User Header Section */}
+            <View style={styles.userHeader}>
+              <Avatar
+                imageUrl={user?.profileImageUrl}
+                initials={initials}
+                size="sm"
+                colorVariant="green"
+                testID={`${testID}-user-avatar`}
+              />
+              <View style={styles.userInfo}>
+                <Text style={styles.userName} numberOfLines={1}>
+                  {user?.name ?? 'User'}
+                </Text>
+                <Text style={styles.userRole} numberOfLines={1}>
+                  {roleDisplay}
+                </Text>
+              </View>
             </View>
-          </View>
 
-          <View style={styles.divider} />
+            <View style={styles.divider} />
 
-          {/* Standard Menu Items */}
-          <TouchableOpacity
-            style={styles.menuItem}
-            onPress={handleMyAccount}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel="My Account"
-            testID={`${testID}-item-my-account`}
-          >
-            <View style={[styles.iconWrapper, { backgroundColor: '#EFF6FF' }]}>
-              <Icon name="person" size={16} color="#2563EB" />
-            </View>
-            <Text style={styles.menuItemLabel}>My Account</Text>
-            <Icon name="chevron-right" size={14} color="#CBD5E1" />
-          </TouchableOpacity>
+            {/* Standard Menu Items */}
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={handleMyAccount}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="My Account"
+              testID={`${testID}-item-my-account`}
+            >
+              <View style={[styles.iconWrapper, { backgroundColor: colors.avatarBlue }]}>
+                <Icon name="person" size={16} color={colors.avatarBlueText} />
+              </View>
+              <Text style={styles.menuItemLabel}>My Account</Text>
+              <Icon name="chevron-right" size={14} color={colors.borderDark} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.menuItem}
-            onPress={handleSettings}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel="Settings"
-            testID={`${testID}-item-settings`}
-          >
-            <View style={[styles.iconWrapper, { backgroundColor: '#F1F5F9' }]}>
-              <Icon name="settings" size={16} color="#475569" />
-            </View>
-            <Text style={styles.menuItemLabel}>Settings</Text>
-            <Icon name="chevron-right" size={14} color="#CBD5E1" />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={handleSettings}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Settings"
+              testID={`${testID}-item-settings`}
+            >
+              <View style={[styles.iconWrapper, { backgroundColor: colors.surfaceMuted }]}>
+                <Icon name="settings" size={16} color={colors.textSecondary} />
+              </View>
+              <Text style={styles.menuItemLabel}>Settings</Text>
+              <Icon name="chevron-right" size={14} color={colors.borderDark} />
+            </TouchableOpacity>
 
-          {/* Role-based Admin Section (ONLY for ADMIN users) */}
-          {isAdmin ? (
-            <>
-              <View style={styles.divider} />
-              <TouchableOpacity
-                style={styles.menuItem}
-                onPress={handleAdminPanel}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel="Admin Panel"
-                testID={`${testID}-item-admin-panel`}
-              >
-                <View style={[styles.iconWrapper, { backgroundColor: '#DCFCE7' }]}>
-                  <Icon name="shield" size={16} color="#059669" />
-                </View>
-                <Text style={styles.menuItemLabel}>Admin Panel</Text>
-                <Icon name="chevron-right" size={14} color="#CBD5E1" />
-              </TouchableOpacity>
-            </>
-          ) : null}
+            {/* Role-based Admin Section (ONLY for ADMIN users) */}
+            {isAdmin ? (
+              <>
+                <View style={styles.divider} />
+                <TouchableOpacity
+                  style={styles.menuItem}
+                  onPress={handleAdminPanel}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Admin Panel"
+                  testID={`${testID}-item-admin-panel`}
+                >
+                  <View style={[styles.iconWrapper, { backgroundColor: colors.avatarGreen }]}>
+                    <Icon name="shield" size={16} color={colors.primary} />
+                  </View>
+                  <Text style={styles.menuItemLabel}>Admin Panel</Text>
+                  <Icon name="chevron-right" size={14} color={colors.borderDark} />
+                </TouchableOpacity>
+              </>
+            ) : null}
 
-          <View style={styles.divider} />
+            <View style={styles.divider} />
 
-          {/* Sign Out Item */}
-          <TouchableOpacity
-            style={styles.menuItem}
-            onPress={handleSignOut}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel="Sign Out"
-            testID={`${testID}-item-sign-out`}
-          >
-            <View style={[styles.iconWrapper, { backgroundColor: '#FEE2E2' }]}>
-              <Icon name="logout" size={16} color="#DC2626" />
-            </View>
-            <Text style={[styles.menuItemLabel, styles.signOutLabel]}>Sign Out</Text>
-            <Icon name="chevron-right" size={14} color="#FCA5A5" />
-          </TouchableOpacity>
+            {/* Sign Out Item */}
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={handleSignOut}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Sign Out"
+              testID={`${testID}-item-sign-out`}
+            >
+              <View style={[styles.iconWrapper, { backgroundColor: colors.errorLight }]}>
+                <Icon name="logout" size={16} color={colors.avatarRedText} />
+              </View>
+              <Text style={[styles.menuItemLabel, styles.signOutLabel]}>Sign Out</Text>
+              <Icon name="chevron-right" size={14} color={colors.error} />
+            </TouchableOpacity>
+          </ScrollView>
         </Animated.View>
       </View>
     </Modal>
@@ -417,10 +424,11 @@ const styles = StyleSheet.create({
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 7,
+    minHeight: 46,
+    paddingVertical: 10,
     paddingHorizontal: 8,
     borderRadius: borderRadius.md,
-    gap: 9,
+    gap: 10,
   },
   iconWrapper: {
     width: 26,

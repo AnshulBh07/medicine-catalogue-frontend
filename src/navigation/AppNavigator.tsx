@@ -46,6 +46,7 @@ import { MyAccountScreen, EditProfileScreen } from '../screens/account';
 import { NotificationsScreen } from '../screens/notifications';
 import { MedicineAlternativesListScreen } from '../screens/medicine-alternatives/MedicineAlternativesListScreen';
 import { AddEditAlternativeScreen } from '../screens/medicine-alternatives/AddEditAlternativeScreen';
+import { colors } from '../theme';
 import type { RootStackParamList } from '../types/navigation';
 import { TabNavigator } from './TabNavigator';
 
@@ -59,6 +60,7 @@ export const AppNavigator: React.FC = () => {
       initialRouteName="MainTabs"
       screenOptions={{
         headerShown: false,
+        contentStyle: { backgroundColor: colors.background },
       }}
     >
       <Stack.Screen name="MainTabs" component={TabNavigator} />

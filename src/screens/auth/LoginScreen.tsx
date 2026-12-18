@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Image,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  type TextInput as RNTextInput,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Ellipse, Path, Rect } from 'react-native-svg';
@@ -18,6 +19,7 @@ import {
 } from '../../components';
 import { useAuth } from '../../features/auth';
 import { ApiError } from '../../services/api-client';
+import { colors, fontSizes } from '../../theme';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const icon2Asset = require('../../../assets/icon3.png');
@@ -31,6 +33,7 @@ export const LoginScreen: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showForgotPasswordInfo, setShowForgotPasswordInfo] = useState(false);
+  const passwordInputRef = useRef<RNTextInput>(null);
 
   const handleSubmit = async () => {
     if (!identifier.trim()) {
@@ -66,7 +69,12 @@ export const LoginScreen: React.FC = () => {
     >
       <View style={styles.root}>
         {/* Layer 0: Background Watermark (Top Left) */}
-        <View style={styles.watermarkContainer} pointerEvents="none">
+        <View
+          style={styles.watermarkContainer}
+          pointerEvents="none"
+          importantForAccessibility="no-hide-descendants"
+          accessibilityElementsHidden
+        >
           <Svg width={68} height={68} viewBox="0 0 72 72" fill="none">
             <Rect x="24" y="0" width="22" height="66" rx="5" fill="#D2E8DE" fillOpacity={0.45} />
             <Rect x="2" y="22" width="66" height="22" rx="5" fill="#D2E8DE" fillOpacity={0.45} />
@@ -76,7 +84,12 @@ export const LoginScreen: React.FC = () => {
         </View>
 
         {/* Layer 0: Bottom Botanical Background Banner (Anchored at Bottom) */}
-        <View style={styles.bottomBannerContainer} pointerEvents="none">
+        <View
+          style={styles.bottomBannerContainer}
+          pointerEvents="none"
+          importantForAccessibility="no-hide-descendants"
+          accessibilityElementsHidden
+        >
           <Image
             source={bottomBannerAsset}
             style={styles.bottomBanner}
@@ -125,10 +138,12 @@ export const LoginScreen: React.FC = () => {
           {/* Main Login Card */}
           <Card style={styles.card}>
             {errorMessage ? (
-              <ErrorMessage
-                message={errorMessage}
-                onRetry={() => setErrorMessage(null)}
-              />
+              <View accessibilityLiveRegion="polite">
+                <ErrorMessage
+                  message={errorMessage}
+                  onRetry={() => setErrorMessage(null)}
+                />
+              </View>
             ) : null}
 
             <TextInput
@@ -140,6 +155,10 @@ export const LoginScreen: React.FC = () => {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
+              textContentType="username"
+              returnKeyType="next"
+              blurOnSubmit={false}
+              onSubmitEditing={() => passwordInputRef.current?.focus()}
               editable={!isLoading}
               testID="login-identifier-input"
               containerStyle={styles.inputContainer}
@@ -148,6 +167,7 @@ export const LoginScreen: React.FC = () => {
             />
 
             <TextInput
+              ref={passwordInputRef}
               label="Password"
               labelIcon={<Ionicons name="lock-closed-outline" size={14} color="#0D6147" />}
               placeholder="Enter password"
@@ -156,6 +176,9 @@ export const LoginScreen: React.FC = () => {
               secureTextEntry
               useEyeIcon
               autoCapitalize="none"
+              textContentType="password"
+              returnKeyType="done"
+              onSubmitEditing={() => void handleSubmit()}
               editable={!isLoading}
               testID="login-password-input"
               containerStyle={styles.passwordContainer}
@@ -169,7 +192,7 @@ export const LoginScreen: React.FC = () => {
               style={styles.forgotPasswordContainer}
               accessibilityRole="button"
               accessibilityLabel="Forgot password?"
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}
               testID="login-forgot-password-button"
             >
               <Text style={styles.forgotPasswordText}>Forgot password?</Text>
@@ -340,10 +363,10 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
   },
   brandSubtitle: {
-    fontSize: 9.8,
+    fontSize: fontSizes.xs,
     fontWeight: '600',
     color: '#5C7A6F',
-    letterSpacing: 2.8,
+    letterSpacing: 2.2,
     marginTop: 3,
     textTransform: 'uppercase',
   },
@@ -402,24 +425,24 @@ const styles = StyleSheet.create({
     marginBottom: 0,
   },
   inputWrapper: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.background,
     borderColor: '#CFDFD7',
     borderWidth: 1.2,
     borderRadius: 9,
-    minHeight: 44,
-    height: 44,
+    minHeight: 46,
     paddingHorizontal: 14,
   },
   inputText: {
     fontSize: 14,
-    color: '#0F172A',
-    paddingVertical: 0,
+    color: colors.textPrimary,
+    paddingVertical: 8,
   },
   forgotPasswordContainer: {
     alignSelf: 'flex-end',
-    marginTop: 7,
+    marginTop: 6,
     marginBottom: 12,
-    paddingVertical: 2,
+    minHeight: 32,
+    justifyContent: 'center',
   },
   forgotPasswordText: {
     fontSize: 12.5,
@@ -429,8 +452,7 @@ const styles = StyleSheet.create({
   },
   submitButton: {
     backgroundColor: '#135E44',
-    minHeight: 46,
-    height: 46,
+    minHeight: 48,
     borderRadius: 11,
     shadowColor: '#135E44',
     shadowOffset: { width: 0, height: 2 },
@@ -490,11 +512,11 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   highlightLabel: {
-    fontSize: 9.5,
+    fontSize: fontSizes.xs,
     fontWeight: '500',
-    color: '#1E293B',
+    color: colors.secondary,
     textAlign: 'center',
-    lineHeight: 12.5,
+    lineHeight: 14,
   },
   highlightDivider: {
     width: 1,

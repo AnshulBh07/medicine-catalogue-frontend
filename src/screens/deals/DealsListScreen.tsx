@@ -265,7 +265,7 @@ export const DealsListScreen: React.FC = () => {
           }),
       }}
       scrollable={false}
-      contentContainerStyle={styles.container}
+      contentContainerStyle={[styles.container, { padding: 0 }]}
     >
       {/* Active Filter Banner if filtered by medicine or MR */}
       {(filterMedicineId || filterMrId) && (

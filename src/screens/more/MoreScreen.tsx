@@ -27,6 +27,7 @@ export const MoreScreen: React.FC = () => {
           subtitle="Daily medicines to order and MR contacts"
           avatarIcon="clipboard"
           avatarColor="green"
+          style={styles.lastListItem}
           onPress={() => navigation.navigate('ShortageNotebook')}
         />
       </Card>
@@ -73,6 +74,7 @@ export const MoreScreen: React.FC = () => {
           subtitle="Approved replacements for restricted medicines"
           avatarIcon="ban"
           avatarColor="red"
+          style={styles.lastListItem}
           onPress={() => navigation.navigate('MedicineAlternatives')}
           testID="more-menu-medicine-alternatives"
         />
@@ -85,6 +87,7 @@ export const MoreScreen: React.FC = () => {
           subtitle="Profile photo, personal details & contact"
           avatarIcon="users"
           avatarColor="teal"
+          style={styles.lastListItem}
           onPress={() => navigation.navigate('MyAccount')}
         />
       </Card>
@@ -127,6 +130,7 @@ export const MoreScreen: React.FC = () => {
               subtitle="Agreed MRP, schemes, discounts & delivery status"
               avatarIcon="pricetag"
               avatarColor="teal"
+              style={styles.lastListItem}
               onPress={() => navigation.navigate('Deals')}
             />
           </Card>
@@ -145,6 +149,9 @@ const styles = StyleSheet.create({
     padding: 0,
     overflow: 'hidden',
     marginBottom: spacing.lg,
+  },
+  lastListItem: {
+    borderBottomWidth: 0,
   },
   footer: {
     alignItems: 'center',

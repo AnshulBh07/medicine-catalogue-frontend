@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -9,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { borderRadius, colors, fontSizes, fontWeights, spacing, theme } from '../theme';
 import { Button } from './Button';
 import { Icon } from './Icon';
@@ -55,6 +57,7 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
   onReset,
   onClose,
 }) => {
+  const insets = useSafeAreaInsets();
   const [localFilters, setLocalFilters] = useState<MrFilters>(filters);
   const prevVisibleRef = React.useRef(visible);
 
@@ -89,11 +92,16 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="fade"
       onRequestClose={onClose}
       testID="mr-filter-modal"
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
+      >
         <Pressable
           style={styles.backdrop}
           onPress={onClose}
@@ -102,12 +110,17 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
           testID="mr-filter-modal-backdrop"
         />
 
-        <View style={styles.sheet} testID="mr-filter-modal-content">
+        <View
+          style={[styles.sheet, { paddingBottom: Math.max(0, insets.bottom) }]}
+          testID="mr-filter-modal-content"
+        >
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.headerTitleRow}>
               <Icon name="filter" size={20} color={colors.primary} />
-              <Text style={styles.title}>Filter Medical Representatives</Text>
+              <Text style={styles.title} numberOfLines={1}>
+                Filter Medical Representatives
+              </Text>
               {activeCount > 0 ? (
                 <View style={styles.countBadge}>
                   <Text style={styles.countBadgeText}>{activeCount}</Text>
@@ -127,7 +140,11 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
           </View>
 
           {/* Body */}
-          <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            style={styles.content}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
             {/* 1. Company Filter */}
             <View style={styles.filterSection}>
               <Text style={styles.sectionTitle}>Company / Manufacturer</Text>
@@ -153,6 +170,8 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
                           }))
                         }
                         accessibilityRole="button"
+                        accessibilityLabel={`Filter by ${c}`}
+                        accessibilityState={{ selected: isSelected }}
                         testID={`mr-filter-company-pill-${c}`}
                       >
                         <Text style={[styles.pillText, isSelected && styles.pillTextSelected]}>
@@ -176,6 +195,8 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
                   ]}
                   onPress={() => setLocalFilters((p) => ({ ...p, contact: 'ALL' }))}
                   accessibilityRole="button"
+                  accessibilityLabel="All MRs"
+                  accessibilityState={{ selected: localFilters.contact === 'ALL' }}
                   testID="mr-filter-contact-all"
                 >
                   <Text
@@ -195,6 +216,8 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
                   ]}
                   onPress={() => setLocalFilters((p) => ({ ...p, contact: 'HAS_PHONE' }))}
                   accessibilityRole="button"
+                  accessibilityLabel="Has Phone"
+                  accessibilityState={{ selected: localFilters.contact === 'HAS_PHONE' }}
                   testID="mr-filter-contact-phone"
                 >
                   <Text
@@ -214,6 +237,8 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
                   ]}
                   onPress={() => setLocalFilters((p) => ({ ...p, contact: 'HAS_EMAIL' }))}
                   accessibilityRole="button"
+                  accessibilityLabel="Has Email"
+                  accessibilityState={{ selected: localFilters.contact === 'HAS_EMAIL' }}
                   testID="mr-filter-contact-email"
                 >
                   <Text
@@ -285,7 +310,7 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
             />
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -293,7 +318,7 @@ export const MrFilterModal: React.FC<MrFilterModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    backgroundColor: colors.backdrop,
     justifyContent: 'flex-end',
   },
   backdrop: {

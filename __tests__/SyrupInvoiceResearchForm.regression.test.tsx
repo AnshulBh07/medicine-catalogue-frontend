@@ -433,7 +433,8 @@ describe('Mobile Regression Suite: Syrup/Bottle OCR, Invoice Prefill, Research C
       expect(getByTestId('input-mrp').props.value).toBe('100');
       expect(getByTestId('input-scheme').props.value).toBe('40+4');
       expect(getByTestId('input-batch-number').props.value).toBe('LG26-0243A');
-      expect(getByTestId('input-pack-quantity').props.value).toBe('100');
+      expect(getByTestId('input-strips-per-pack').props.value).toBe('1');
+      expect(getByTestId('input-units-per-strip').props.value).toBe('100');
     });
 
     // User manually edits Medicine Name and Storage Instructions

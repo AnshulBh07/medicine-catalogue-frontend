@@ -8,7 +8,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { colors, fontWeights, spacing } from '../theme';
+import { borderRadius, colors, fontSizes, fontWeights, spacing, touchTarget } from '../theme';
 import { Icon } from './Icon';
 
 export interface AppHeaderProps {
@@ -46,10 +46,10 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         {showBack && onBack ? (
           <TouchableOpacity
             onPress={onBack}
-            style={styles.iconButton}
+            style={styles.leftIconButton}
             accessibilityRole="button"
             accessibilityLabel="Go back"
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
             <Icon name="back" size="lg" color={colors.textInverse} />
           </TouchableOpacity>
@@ -57,7 +57,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           <View style={styles.leftActionContainer}>{leftAction}</View>
         ) : null}
         <View style={styles.titleContainer}>
-          <Text style={[styles.title, titleStyle]} numberOfLines={1}>
+          <Text
+            style={[styles.title, titleStyle]}
+            numberOfLines={1}
+            accessibilityRole="header"
+          >
             {title}
           </Text>
           {subtitle ? (
@@ -73,11 +77,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         {rightIcon && onRightPress ? (
           <TouchableOpacity
             onPress={onRightPress}
-            style={styles.iconButton}
+            style={styles.rightIconButton}
             accessibilityRole="button"
             accessibilityLabel={rightIcon}
             testID={testID ? `${testID}-right-button` : 'app-header-right-button'}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
             <Icon name={rightIcon} size="md" color={colors.textInverse} />
           </TouchableOpacity>
@@ -102,14 +106,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  iconButton: {
-    padding: spacing.xs,
-    marginRight: spacing.sm,
+  leftIconButton: {
+    minWidth: touchTarget.min,
+    minHeight: touchTarget.min,
+    marginLeft: -spacing.sm,
+    marginRight: spacing.xs,
+    borderRadius: borderRadius.full,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  rightIconButton: {
+    minWidth: touchTarget.min,
+    minHeight: touchTarget.min,
+    marginRight: -spacing.sm,
+    borderRadius: borderRadius.full,
     justifyContent: 'center',
     alignItems: 'center',
   },
   leftActionContainer: {
-    marginRight: 12,
+    marginRight: spacing.md,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -118,21 +133,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: {
-    color: '#FFFFFF',
+    color: colors.headerText,
     fontSize: 18,
     fontWeight: fontWeights.bold,
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
   },
   subtitle: {
-    color: '#E2E8F0',
-    fontSize: 12,
-    fontWeight: fontWeights.normal,
+    color: colors.border,
+    fontSize: fontSizes.xs + 1,
+    fontWeight: fontWeights.regular,
     marginTop: 2,
-    opacity: 0.9,
+    opacity: 0.92,
   },
   rightContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginLeft: 8,
+    marginLeft: spacing.sm,
   },
 });

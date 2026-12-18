@@ -273,7 +273,7 @@ export const CompositionsScreen: React.FC = () => {
       </View>
 
       {/* 3. Compositions List */}
-      {isLoading ? (
+      {isLoading && !refreshing ? (
         <LoadingIndicator message="Loading chemical compositions..." />
       ) : errorMessage && compositions.length === 0 ? (
         <ErrorState
@@ -283,6 +283,7 @@ export const CompositionsScreen: React.FC = () => {
         />
       ) : compositions.length === 0 ? (
         <EmptyState
+          iconName="compositions"
           title="No Compositions Found"
           description={
             search

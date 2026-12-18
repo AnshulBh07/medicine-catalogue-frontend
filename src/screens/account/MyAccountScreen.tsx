@@ -260,8 +260,11 @@ export const MyAccountScreen: React.FC = () => {
         confirmText="Remove"
         cancelText="Cancel"
         isDestructive
+        loading={isRemoving}
         onConfirm={handleConfirmRemoveImage}
-        onCancel={() => setShowRemoveDialog(false)}
+        onCancel={() => {
+          if (!isRemoving) setShowRemoveDialog(false);
+        }}
         testID="remove-avatar-dialog"
       />
     </AppScreen>
@@ -271,6 +274,7 @@ export const MyAccountScreen: React.FC = () => {
 const styles = StyleSheet.create({
   screenContent: {
     flexGrow: 1,
+    padding: 0,
     paddingHorizontal: 16,
     paddingBottom: 24,
   },

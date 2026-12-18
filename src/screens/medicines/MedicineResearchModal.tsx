@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Badge,
   Button,
@@ -210,6 +214,7 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
   onApplyAcceptedMeta,
   onClose,
 }) => {
+  const insets = useSafeAreaInsets();
   const [isLoading, setIsLoading] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
   const [errorState, setErrorState] = useState<ClassifiedAiUiError | null>(null);
@@ -376,26 +381,52 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="slide"
       onRequestClose={onClose}
       testID="medicine-research-modal"
     >
-      <View style={styles.overlay}>
-        <View style={styles.sheet}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close research modal"
+        />
+        <View
+          style={[styles.sheet, { paddingBottom: Math.max(spacing.md, insets.bottom) }]}
+        >
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.flex1}>
-              <Text style={styles.title}>Medicine Reference Research (AI)</Text>
+              <Text style={styles.title} accessibilityRole="header">
+                Medicine Reference Research (AI)
+              </Text>
               <Text style={styles.subtitle}>
                 Grounded online lookup • Pharmacist review required per field
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} testID="btn-close-research-modal">
+            <TouchableOpacity
+              onPress={onClose}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              style={styles.closeBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Close research modal"
+              testID="btn-close-research-modal"
+            >
               <Icon name="close" size={22} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
-          <ScrollView contentContainerStyle={styles.scrollContent}>
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+          >
             {/* Identity Summary */}
             <View style={styles.identityBox} testID="research-identity-summary">
               <Text style={styles.subHeading}>Canonical Formulation Identity</Text>
@@ -822,7 +853,7 @@ export const MedicineResearchModal: React.FC<MedicineResearchModalProps> = ({
             ) : null}
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -844,9 +875,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingBottom: spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: colors.border,
+  },
+  closeBtn: {
+    minWidth: 36,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   flex1: { flex: 1 },
   title: {

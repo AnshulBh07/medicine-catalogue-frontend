@@ -25,6 +25,7 @@ export interface ButtonProps {
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
   testID?: string;
+  accessibilityLabel?: string;
   rightIcon?: React.ReactNode;
 }
 
@@ -38,6 +39,7 @@ export const Button: React.FC<ButtonProps> = ({
   style,
   textStyle,
   testID,
+  accessibilityLabel,
   rightIcon,
 }) => {
   const isInteractive = !disabled && !loading;
@@ -71,6 +73,7 @@ export const Button: React.FC<ButtonProps> = ({
       style={containerStyles}
       activeOpacity={0.7}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || title}
       accessibilityState={{ disabled: !isInteractive, busy: loading }}
     >
       {loading ? (
@@ -116,9 +119,9 @@ const styles = StyleSheet.create({
   },
   // Sizes
   size_sm: {
-    paddingVertical: spacing.xs,
+    paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
-    minHeight: 36,
+    minHeight: 40,
   },
   size_md: {
     paddingVertical: spacing.md,

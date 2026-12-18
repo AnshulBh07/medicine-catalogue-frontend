@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
+  Platform,
   StyleSheet,
   TextInput,
   TouchableOpacity,
   View,
   type StyleProp,
+  type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { borderRadius, colors, fontSizes, spacing } from '../theme';
+import { borderRadius, colors, fontSizes, spacing, touchTarget } from '../theme';
 import { Icon } from './Icon';
 
 export interface SearchInputProps {
@@ -29,15 +31,20 @@ export const SearchInput: React.FC<SearchInputProps> = ({
   style,
   testID,
 }) => {
+  const [isFocused, setIsFocused] = useState(false);
+
   const handleClear = () => {
     onChangeText('');
     if (onClear) onClear();
   };
 
   return (
-    <View style={[styles.container, style]} testID={testID}>
+    <View
+      style={[styles.container, isFocused && styles.containerFocused, style]}
+      testID={testID}
+    >
       <View style={styles.searchIcon}>
-        <Icon name="search" size={16} color={colors.textMuted} />
+        <Icon name="search" size={16} color={isFocused ? colors.primary : colors.textMuted} />
       </View>
       <TextInput
         style={styles.input}
@@ -47,6 +54,8 @@ export const SearchInput: React.FC<SearchInputProps> = ({
         placeholderTextColor={colors.textMuted}
         returnKeyType="search"
         onSubmitEditing={onSubmitEditing}
+        onFocus={() => setIsFocused(true)}
+        onBlur={() => setIsFocused(false)}
         autoCapitalize="none"
         autoCorrect={false}
         accessibilityRole="search"
@@ -58,9 +67,9 @@ export const SearchInput: React.FC<SearchInputProps> = ({
           style={styles.clearButton}
           accessibilityRole="button"
           accessibilityLabel="Clear search"
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <Icon name="close" size={11} color={colors.textSecondary} />
+          <Icon name="close" size={12} color={colors.textSecondary} />
         </TouchableOpacity>
       ) : null}
     </View>
@@ -72,12 +81,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: colors.border,
     borderRadius: borderRadius.lg,
     paddingHorizontal: spacing.md,
-    height: 44,
+    minHeight: touchTarget.min,
     marginBottom: spacing.md,
+  },
+  containerFocused: {
+    borderColor: colors.primary,
   },
   searchIcon: {
     marginRight: spacing.sm,
@@ -86,12 +98,13 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: fontSizes.sm,
     color: colors.textPrimary,
-    paddingVertical: 0,
+    paddingVertical: spacing.xs,
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as TextStyle) : {}),
   },
   clearButton: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: colors.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',

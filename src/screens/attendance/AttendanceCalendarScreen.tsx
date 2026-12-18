@@ -279,7 +279,7 @@ export const AttendanceCalendarScreen: React.FC = () => {
         payload.workUnits = newStatus === 'PRESENT' ? 2 : newStatus === 'HALF_DAY' ? 1 : 0;
       }
       await attendanceService.createOrUpdateAttendance(payload);
-      await fetchAttendance();
+      await fetchAttendance(true);
     } catch (err) {
       if (isMountedRef.current) {
         const msg = err instanceof Error ? err.message : 'Failed to update attendance status';

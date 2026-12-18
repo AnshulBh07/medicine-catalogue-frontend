@@ -264,7 +264,7 @@ export const SaltsScreen: React.FC = () => {
       </View>
 
       {/* 3. Salt List */}
-      {isLoading ? (
+      {isLoading && !refreshing ? (
         <LoadingIndicator message="Loading active salts..." />
       ) : errorMessage && salts.length === 0 ? (
         <ErrorState
@@ -274,6 +274,7 @@ export const SaltsScreen: React.FC = () => {
         />
       ) : salts.length === 0 ? (
         <EmptyState
+          iconName="salts"
           title="No Salts Found"
           description={
             search

@@ -2,13 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   Image,
   Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../components';
 import { borderRadius, colors, fontSizes, fontWeights, spacing } from '../../theme';
 import type { OcrImageInput } from '../../types/ocr';
@@ -28,9 +28,15 @@ export const OcrPhotoPreviewModal: React.FC<OcrPhotoPreviewModalProps> = ({
   onClose,
   testID = 'ocr-photo-preview-modal',
 }) => {
+  const insets = useSafeAreaInsets();
   const safeInitial =
     photos.length > 0 ? Math.max(0, Math.min(initialIndex, photos.length - 1)) : 0;
   const [activeIndex, setActiveIndex] = useState(safeInitial);
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+
+  useEffect(() => {
+    setImageLoadFailed(false);
+  }, [activeIndex, visible]);
 
   useEffect(() => {
     if (visible) {
@@ -66,11 +72,24 @@ export const OcrPhotoPreviewModal: React.FC<OcrPhotoPreviewModalProps> = ({
       statusBarTranslucent
       testID={testID}
     >
-      <View style={styles.overlay}>
+      <View
+        style={[
+          styles.overlay,
+          {
+            paddingTop: Math.max(spacing.xl, insets.top + spacing.sm),
+            paddingBottom: Math.max(spacing.lg, insets.bottom + spacing.sm),
+          },
+        ]}
+      >
         {/* Top Bar */}
         <View style={styles.header}>
           <View style={styles.headerTitleCol}>
-            <Text style={styles.photoLabel} numberOfLines={1} testID="photo-preview-label">
+            <Text
+              style={styles.photoLabel}
+              numberOfLines={1}
+              accessibilityRole="header"
+              testID="photo-preview-label"
+            >
               {currentPhoto?.label || `Packaging Photo ${activeIndex + 1}`}
             </Text>
             {photos.length > 0 ? (
@@ -83,28 +102,31 @@ export const OcrPhotoPreviewModal: React.FC<OcrPhotoPreviewModalProps> = ({
           <TouchableOpacity
             style={styles.closeBtn}
             onPress={onClose}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
             accessibilityLabel="Back to review"
             testID="btn-close-photo-preview"
           >
-            <Icon name="close" size={18} color="#FFFFFF" />
+            <Icon name="close" size={18} color={colors.textInverse} />
             <Text style={styles.closeBtnText}>Back to Review</Text>
           </TouchableOpacity>
         </View>
 
         {/* Main Image Area */}
         <View style={styles.imageStage}>
-          {currentPhoto?.uri ? (
+          {currentPhoto?.uri && !imageLoadFailed ? (
             <Image
               source={{ uri: currentPhoto.uri }}
               style={styles.largeImage}
               resizeMode="contain"
+              onError={() => setImageLoadFailed(true)}
+              accessibilityRole="image"
               accessibilityLabel={currentPhoto.label || `Packaging photograph ${activeIndex + 1}`}
               testID="photo-preview-large-image"
             />
           ) : (
             <View style={styles.missingBox} testID="photo-preview-missing">
-              <Icon name="image" size={40} color="#94A3B8" />
+              <Icon name="image" size={40} color={colors.textMuted} />
               <Text style={styles.missingText}>Packaging photograph unavailable</Text>
             </View>
           )}
@@ -157,6 +179,7 @@ export const OcrPhotoPreviewModal: React.FC<OcrPhotoPreviewModalProps> = ({
                     onPress={() => setActiveIndex(idx)}
                     accessibilityRole="button"
                     accessibilityLabel={`View ${photo.label || `photo ${idx + 1}`}`}
+                    accessibilityState={{ selected: isSelected }}
                     testID={`photo-preview-thumb-${idx}`}
                   >
                     <Image source={{ uri: photo.uri }} style={styles.thumbImage} />
@@ -178,8 +201,6 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.94)',
-    paddingTop: Platform.OS === 'ios' ? 54 : 36,
-    paddingBottom: Platform.OS === 'ios' ? 32 : 20,
     paddingHorizontal: spacing.base,
     justifyContent: 'space-between',
   },

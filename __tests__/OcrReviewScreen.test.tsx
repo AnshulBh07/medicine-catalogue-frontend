@@ -930,7 +930,8 @@ describe('Phase E: Dedicated OCR Review Interface & Medicine Form Integration', 
 
       expect(formView.getByTestId('input-batch-number').props.value).toBe('B26071A');
       expect(formView.getByTestId('input-mrp').props.value).toBe('257');
-      expect(formView.getByTestId('input-pack-quantity').props.value).toBe('10');
+      expect(formView.getByTestId('input-strips-per-pack').props.value).toBe('1');
+      expect(formView.getByTestId('input-units-per-strip').props.value).toBe('10');
       expect(formView.getByTestId('salt-row-0')).toBeTruthy();
       expect(formView.getByTestId('salt-row-1')).toBeTruthy();
       expect(formView.getByTestId('salt-row-2')).toBeTruthy();

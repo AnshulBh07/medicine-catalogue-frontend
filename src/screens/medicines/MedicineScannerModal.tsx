@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Animated,
-  Dimensions,
   Easing,
   Image,
   Modal,
@@ -11,8 +11,10 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, LoadingIndicator } from '../../components';
 import { borderRadius, colors, fontSizes, fontWeights, spacing } from '../../theme';
 import type {
@@ -49,8 +51,6 @@ export interface MedicineScannerModalProps {
   testID?: string;
 }
 
-const SCREEN_HEIGHT = Dimensions.get('window').height || 800;
-
 export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
   visible,
   onClose,
@@ -70,6 +70,23 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
   errorMessage,
   testID = 'medicine-scanner-modal',
 }) => {
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const screenHeight = windowHeight || 800;
+  const [reduceMotion, setReduceMotion] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(enabled);
+      })
+      .catch(() => undefined);
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const [modalVisible, setModalVisible] = useState(visible);
   const backdropAnim = useRef(new Animated.Value(0)).current;
   const panelAnim = useRef(new Animated.Value(0)).current;
@@ -105,13 +122,13 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
       const openAnim = Animated.parallel([
         Animated.timing(backdropAnim, {
           toValue: 1,
-          duration: 200,
+          duration: reduceMotion ? 0 : 200,
           easing: Easing.out(Easing.ease),
           useNativeDriver: true,
         }),
         Animated.timing(panelAnim, {
           toValue: 1,
-          duration: 260,
+          duration: reduceMotion ? 0 : 260,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
@@ -149,10 +166,10 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
 
       activeAnimationRef.current = closeAnim;
       closeAnim.start(({ finished }) => {
+        isClosingRef.current = false;
+        activeAnimationRef.current = null;
         if (isMountedRef.current && finished) {
           setModalVisible(false);
-          isClosingRef.current = false;
-          activeAnimationRef.current = null;
         }
       });
     }
@@ -163,10 +180,10 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
     return null;
   }
 
-  // Panel translates vertically from SCREEN_HEIGHT (0) to 0 (1)
+  // Panel translates vertically from screenHeight (0) to 0 (1)
   const panelTranslateY = panelAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [SCREEN_HEIGHT, 0],
+    outputRange: [screenHeight, 0],
   });
 
   const handleDismiss = () => {
@@ -211,6 +228,7 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
           style={[
             styles.scannerModalCard,
             {
+              paddingBottom: Math.max(spacing.lg, insets.bottom + spacing.sm),
               transform: [{ translateY: panelTranslateY }],
             },
           ]}
@@ -220,7 +238,9 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
           {/* Header */}
           <View style={styles.scannerModalHeader}>
             <View style={styles.scannerModalTitleCol}>
-              <Text style={styles.scannerModalTitle}>Scan Medicine Packaging</Text>
+              <Text style={styles.scannerModalTitle} accessibilityRole="header">
+                Scan Medicine Packaging
+              </Text>
               <Text style={styles.scannerModalSubtitle}>
                 Capture photos of front, back, or side packaging
               </Text>
@@ -228,10 +248,13 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
             <TouchableOpacity
               onPress={handleDismiss}
               disabled={isScanningOcr}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Close scanner modal"
               style={styles.scannerModalCloseBtn}
               testID="btn-close-scanner-modal"
             >
-              <Icon name="close" size={20} color="#6B7280" />
+              <Icon name="close" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
@@ -376,6 +399,7 @@ export const MedicineScannerModal: React.FC<MedicineScannerModalProps> = ({
                           <TouchableOpacity
                             onPress={() => onRemovePhoto(idx)}
                             disabled={isScanningOcr}
+                            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                             style={[
                               styles.scannerRemovePhotoBtn,
                               isScanningOcr && styles.scannerRemovePhotoBtnDisabled,

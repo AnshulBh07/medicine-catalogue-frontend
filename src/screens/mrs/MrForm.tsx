@@ -503,7 +503,7 @@ export const MrForm: React.FC<MrFormProps> = ({
                     disabled={isSubmitting || isDeleting}
                   >
                     <Icon name="add" size={16} color={colors.primary} />
-                    <Text style={styles.addMedicinesOutlineButtonText}>+ Add Medicines</Text>
+                    <Text style={styles.addMedicinesOutlineButtonText}>Add Medicines</Text>
                   </TouchableOpacity>
                 </View>
               ) : (
@@ -551,7 +551,7 @@ export const MrForm: React.FC<MrFormProps> = ({
                     disabled={isSubmitting || isDeleting}
                   >
                     <Icon name="add" size={15} color={colors.primary} />
-                    <Text style={styles.addMoreMedicinesButtonText}>+ Add Another Medicine</Text>
+                    <Text style={styles.addMoreMedicinesButtonText}>Add Another Medicine</Text>
                   </TouchableOpacity>
                 </View>
               )}

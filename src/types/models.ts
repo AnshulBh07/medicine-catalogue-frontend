@@ -164,6 +164,9 @@ export interface PublicMedicine {
   form: MedicineForm;
   packQuantity: number;
   packUnit: MedicinePackUnit;
+  stripsPerPack?: number | null;
+  unitsPerStrip?: number | null;
+  totalUnits?: number | null;
   shortDescription: string | null;
   imageUrl: string | null;
   uses: string | null;

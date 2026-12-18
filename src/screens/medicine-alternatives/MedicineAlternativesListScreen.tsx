@@ -159,6 +159,7 @@ export const MedicineAlternativesListScreen: React.FC = () => {
   return (
     <AppScreen
       scrollable={false}
+      contentContainerStyle={{ padding: 0 }}
       headerProps={{
         title: 'Medicine Alternatives',
         subtitle: 'Approved alternatives for medicines',

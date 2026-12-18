@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -96,14 +98,19 @@ export const SaltFormModal: React.FC<SaltFormModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={isSubmitting ? undefined : onClose}
       testID="salt-form-modal"
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
+      >
         <Pressable
           style={styles.backdrop}
-          onPress={onClose}
+          onPress={isSubmitting ? undefined : onClose}
           accessibilityRole="button"
           accessibilityLabel="Close salt modal"
         />
@@ -115,11 +122,11 @@ export const SaltFormModal: React.FC<SaltFormModalProps> = ({
               <View style={styles.headerIconCircle}>
                 <Icon name="salts" size={18} color={colors.primary} />
               </View>
-              <View>
-                <Text style={styles.modalTitle}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle} numberOfLines={1}>
                   {isEditing ? 'Edit Active Salt' : 'Add Active Salt'}
                 </Text>
-                <Text style={styles.modalSubtitle}>
+                <Text style={styles.modalSubtitle} numberOfLines={2}>
                   {isEditing
                     ? 'Update API molecule details and synchronization'
                     : 'Register a new active pharmaceutical ingredient'}
@@ -128,6 +135,8 @@ export const SaltFormModal: React.FC<SaltFormModalProps> = ({
             </View>
             <TouchableOpacity
               onPress={onClose}
+              disabled={isSubmitting}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               style={styles.closeButton}
               accessibilityRole="button"
               accessibilityLabel="Close modal"
@@ -139,6 +148,8 @@ export const SaltFormModal: React.FC<SaltFormModalProps> = ({
           <ScrollView
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
           >
             {/* Impact Warning Banner when Editing */}
             {isEditing && impactReport && (impactReport.compositionsCount > 0 || impactReport.medicinesCount > 0) ? (
@@ -304,7 +315,7 @@ export const SaltFormModal: React.FC<SaltFormModalProps> = ({
             />
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

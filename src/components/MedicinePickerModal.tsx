@@ -1,20 +1,23 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { apiClient } from '../services/api-client';
 import { borderRadius, colors, fontSizes, fontWeights, spacing } from '../theme';
 import type { PublicMedicine } from '../types/models';
 import { Button } from './Button';
 import { EmptyState } from './EmptyState';
+import { ErrorState } from './ErrorState';
 import { Icon } from './Icon';
 import { LoadingIndicator } from './LoadingIndicator';
 import { SearchInput } from './SearchInput';
@@ -42,6 +45,7 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
 }) => {
   // Local state: map of selected medicines (id -> PublicMedicine)
   const [selectedMap, setSelectedMap] = useState<Map<string, PublicMedicine>>(new Map());
+  const insets = useSafeAreaInsets();
   const [search, setSearch] = useState('');
   const [medicines, setMedicines] = useState<PublicMedicine[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -152,11 +156,16 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="fade"
       onRequestClose={onClose}
       testID={testID}
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
+      >
         <Pressable
           style={styles.backdrop}
           onPress={onClose}
@@ -165,7 +174,13 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
           testID="medicine-picker-backdrop"
         />
 
-        <View style={styles.sheet} testID="medicine-picker-content">
+        <View
+          style={[
+            styles.sheet,
+            { paddingBottom: Math.max(spacing.md, insets.bottom) },
+          ]}
+          testID="medicine-picker-content"
+        >
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.headerTitleContainer}>
@@ -204,7 +219,7 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
             />
           </View>
 
-          {errorMessage ? (
+          {errorMessage && medicines.length > 0 ? (
             <View style={styles.errorBanner}>
               <Icon name="warning" size={16} color={colors.error} />
               <Text style={styles.errorBannerText}>{errorMessage}</Text>
@@ -214,9 +229,15 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
           {/* Content Area */}
           {isLoading ? (
             <LoadingIndicator message="Loading medicines..." />
+          ) : errorMessage && medicines.length === 0 ? (
+            <ErrorState
+              title="Unable to Load Medicines"
+              message={errorMessage}
+              onRetry={() => void loadMedicines(search)}
+            />
           ) : medicines.length === 0 ? (
             <EmptyState
-              icon="💊"
+              iconName="medicines"
               title={search.trim() ? 'No Medicines Match Search' : 'No Medicines Available'}
               description={
                 search.trim()
@@ -227,26 +248,32 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
               onAction={search.trim() ? () => handleSearchChange('') : undefined}
             />
           ) : (
-            <ScrollView
+            <FlatList
+              data={medicines}
+              keyExtractor={(item) => item.id}
               style={styles.scrollList}
               contentContainerStyle={styles.scrollListContent}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              initialNumToRender={15}
+              maxToRenderPerBatch={15}
+              windowSize={5}
               testID="medicine-picker-list"
-            >
-              {isSearching ? (
-                <View style={styles.searchingRow}>
-                  <ActivityIndicator size="small" color={colors.primary} />
-                  <Text style={styles.searchingText}>Searching medicines...</Text>
-                </View>
-              ) : null}
-
-              {medicines.map((med) => {
+              ListHeaderComponent={
+                isSearching ? (
+                  <View style={styles.searchingRow}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={styles.searchingText}>Searching medicines...</Text>
+                  </View>
+                ) : null
+              }
+              renderItem={({ item: med }) => {
                 const isSelected = selectedMap.has(med.id);
                 const isAssignedToOther = med.mr && (!currentMrId || med.mr.id !== currentMrId);
 
                 return (
                   <TouchableOpacity
-                    key={med.id}
                     style={[styles.medicineCard, isSelected && styles.medicineCardSelected]}
                     onPress={() => handleToggleMedicine(med)}
                     accessibilityRole="checkbox"
@@ -257,7 +284,7 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
                   >
                     {/* Checkbox Indicator */}
                     <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
-                      {isSelected ? <Icon name="check" size={13} color="#FFFFFF" /> : null}
+                      {isSelected ? <Icon name="check" size={13} color={colors.textInverse} /> : null}
                     </View>
 
                     {/* Medicine Info */}
@@ -279,7 +306,7 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
                       {/* Conflict Badge */}
                       {isAssignedToOther && !isSelected ? (
                         <View style={styles.conflictBadge}>
-                          <Icon name="person" size={11} color="#B45309" />
+                          <Icon name="person" size={11} color={colors.warningDark} />
                           <Text style={styles.conflictBadgeText} numberOfLines={1}>
                             Assigned to {med.mr?.name}
                           </Text>
@@ -288,8 +315,8 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
                     </View>
                   </TouchableOpacity>
                 );
-              })}
-            </ScrollView>
+              }}
+            />
           )}
 
           {/* Sticky Bottom Action Bar */}
@@ -308,7 +335,7 @@ export const MedicinePickerModal: React.FC<MedicinePickerModalProps> = ({
             />
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

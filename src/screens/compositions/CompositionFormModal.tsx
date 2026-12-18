@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -219,14 +221,19 @@ export const CompositionFormModal: React.FC<CompositionFormModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={isSubmitting ? undefined : onClose}
       testID="composition-form-modal"
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
+      >
         <Pressable
           style={styles.backdrop}
-          onPress={onClose}
+          onPress={isSubmitting ? undefined : onClose}
           accessibilityRole="button"
           accessibilityLabel="Close composition modal"
         />
@@ -238,11 +245,11 @@ export const CompositionFormModal: React.FC<CompositionFormModalProps> = ({
               <View style={styles.headerIconCircle}>
                 <Icon name="compositions" size={18} color={colors.primary} />
               </View>
-              <View>
-                <Text style={styles.modalTitle}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle} numberOfLines={1}>
                   {isEditing ? 'Edit Composition Formula' : 'Add Composition'}
                 </Text>
-                <Text style={styles.modalSubtitle}>
+                <Text style={styles.modalSubtitle} numberOfLines={2}>
                   {isEditing
                     ? 'Modify shared chemical formula & strength ratios'
                     : 'Build a multi-salt formulation with canonical ordering'}
@@ -251,6 +258,8 @@ export const CompositionFormModal: React.FC<CompositionFormModalProps> = ({
             </View>
             <TouchableOpacity
               onPress={onClose}
+              disabled={isSubmitting}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               style={styles.closeButton}
               accessibilityRole="button"
               accessibilityLabel="Close modal"
@@ -262,6 +271,9 @@ export const CompositionFormModal: React.FC<CompositionFormModalProps> = ({
           <ScrollView
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            nestedScrollEnabled
           >
             {/* Impact Warning Banner when Editing */}
             {isEditing && impactReport && impactReport.medicinesCount > 0 ? (
@@ -485,7 +497,7 @@ export const CompositionFormModal: React.FC<CompositionFormModalProps> = ({
             />
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

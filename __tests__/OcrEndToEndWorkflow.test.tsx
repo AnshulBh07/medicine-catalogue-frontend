@@ -374,7 +374,8 @@ describe('Phase F: End-to-End Mobile OCR Workflow Acceptance Tests', () => {
     });
     expect(populatedForm.getByTestId('input-batch-number').props.value).toBe('G24019');
     expect(populatedForm.getByTestId('input-mrp').props.value).toBe('34.15');
-    expect(populatedForm.getByTestId('input-pack-quantity').props.value).toBe('15');
+    expect(populatedForm.getByTestId('input-strips-per-pack').props.value).toBe('1');
+    expect(populatedForm.getByTestId('input-units-per-strip').props.value).toBe('15');
     expect(postSpy).toHaveBeenCalledTimes(1); // Still ZERO DB writes!
 
     await act(async () => {

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
+  Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -34,6 +36,12 @@ import {
 import type { MedicineAlternativeStatus, PublicCommercialDetails, PublicMedicine } from '../../types/models';
 import type { RootStackParamList } from '../../types/navigation';
 import { calculateCommercialMetrics, formatBatchExpiryDate, formatScheme } from '../../utils/commercial.utils';
+import {
+  calculateTotalUnits,
+  formatMedicinePackaging,
+  formatPackagingNotation,
+  getStripUnitPluralLabel,
+} from '../../utils/packaging.utils';
 import { CommercialDetailsModal } from '../commercial-details/CommercialDetailsModal';
 
 type MedicineDetailsRouteProp = RouteProp<RootStackParamList, 'MedicineDetails'>;
@@ -83,6 +91,7 @@ export const MedicineDetailsScreen: React.FC = () => {
   const [commercialDetails, setCommercialDetails] = useState<PublicCommercialDetails | null>(null);
   const [alternativeStatus, setAlternativeStatus] = useState<MedicineAlternativeStatus | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isCommercialModalOpen, setIsCommercialModalOpen] = useState(false);
 
@@ -96,10 +105,14 @@ export const MedicineDetailsScreen: React.FC = () => {
     };
   }, []);
 
-  const fetchMedicineDetails = useCallback(async () => {
+  const fetchMedicineDetails = useCallback(async (isRefresh = false) => {
     const seq = ++fetchSeqRef.current;
     try {
-      setIsLoading(true);
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setIsLoading(true);
+      }
       setErrorMessage(null);
 
       const medicinePromise = apiClient.get<{ medicine: PublicMedicine }>(`/medicines/${id}`);
@@ -147,6 +160,7 @@ export const MedicineDetailsScreen: React.FC = () => {
     } finally {
       if (isMountedRef.current && seq === fetchSeqRef.current) {
         setIsLoading(false);
+        setRefreshing(false);
       }
     }
   }, [id, isAdmin]);
@@ -164,12 +178,12 @@ export const MedicineDetailsScreen: React.FC = () => {
         skipInitialFocusFetchRef.current = false;
         return;
       }
-      void fetchMedicineDetails();
+      void fetchMedicineDetails(true);
     });
     return unsubscribe;
   }, [navigation, fetchMedicineDetails]);
 
-  if (isLoading) {
+  if (isLoading && !medicine) {
     return (
       <AppScreen
         headerProps={{
@@ -211,12 +225,18 @@ export const MedicineDetailsScreen: React.FC = () => {
       )
     : null;
 
+  const packagingSubtitle =
+    formatMedicinePackaging(medicine) ||
+    `${medicine.packQuantity} ${medicine.packUnit.toLowerCase()}`;
+  const stripNotation = formatPackagingNotation(medicine.stripsPerPack, medicine.unitsPerStrip);
+  const stripTotalUnits = calculateTotalUnits(medicine.stripsPerPack, medicine.unitsPerStrip);
+
   return (
     <AppScreen
       scrollable={false}
       headerProps={{
         title: medicine.name,
-        subtitle: `${medicine.form} • ${medicine.packQuantity} ${medicine.packUnit.toLowerCase()}`,
+        subtitle: `${medicine.form} • ${packagingSubtitle}`,
         showBack: true,
         onBack: () => navigation.goBack(),
         rightIcon: isAdmin ? 'edit' : undefined,
@@ -228,6 +248,14 @@ export const MedicineDetailsScreen: React.FC = () => {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.contentContainer}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void fetchMedicineDetails(true)}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
+          />
+        }
       >
         {/* Packaging Image Hero */}
         <View style={styles.imageHeroCard}>
@@ -311,6 +339,9 @@ export const MedicineDetailsScreen: React.FC = () => {
               <TouchableOpacity
                 style={styles.editCommercialBtn}
                 onPress={() => setIsCommercialModalOpen(true)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={commercialDetails ? 'Edit commercial rates' : 'Add commercial rates'}
                 testID="edit-commercial-details-trigger"
               >
                 <Icon name="tag" size={13} color={colors.primary} />
@@ -382,7 +413,15 @@ export const MedicineDetailsScreen: React.FC = () => {
                     isLast={!commercialDetails.batch && !commercialDetails.privateNotes}
                     testID="detail-row-margin"
                   >
-                    <Text style={[styles.valueBold, styles.profitPositive]} testID="commercial-margin">
+                    <Text
+                      style={[
+                        styles.valueBold,
+                        commercialMetrics && commercialMetrics.marginPercent < 0
+                          ? styles.profitNegative
+                          : styles.profitPositive,
+                      ]}
+                      testID="commercial-margin"
+                    >
                       {commercialMetrics?.formattedMargin}
                     </Text>
                   </DetailFieldRow>
@@ -423,6 +462,8 @@ export const MedicineDetailsScreen: React.FC = () => {
                           medicineName: medicine.name,
                         })
                       }
+                      accessibilityRole="button"
+                      accessibilityLabel="View Medicine Deals"
                       testID="view-medicine-deals-btn"
                     >
                       <Icon name="tag" size={14} color={colors.primary} />
@@ -440,6 +481,8 @@ export const MedicineDetailsScreen: React.FC = () => {
                           medicineName: medicine.name,
                         })
                       }
+                      accessibilityRole="button"
+                      accessibilityLabel="View All Batches and Stock"
                       testID="view-all-batches-btn"
                     >
                       <Icon name="batches" size={14} color={colors.primary} />
@@ -456,6 +499,8 @@ export const MedicineDetailsScreen: React.FC = () => {
                   <TouchableOpacity
                     style={styles.addRatesButton}
                     onPress={() => setIsCommercialModalOpen(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add commercial details"
                   >
                     <Text style={styles.addRatesButtonText}>+ Add Commercial Details</Text>
                   </TouchableOpacity>
@@ -507,9 +552,23 @@ export const MedicineDetailsScreen: React.FC = () => {
             stacked={isStackedLayout}
             testID="detail-row-pack-size"
           >
-            <Text style={styles.value}>
-              {medicine.packQuantity} {medicine.packUnit.toLowerCase()}
-            </Text>
+            {stripNotation && stripTotalUnits !== null ? (
+              <View>
+                <Text style={styles.valueBold} testID="medicine-details-pack-notation">
+                  {stripNotation} ({stripTotalUnits}{' '}
+                  {getStripUnitPluralLabel(medicine.form, medicine.packUnit, stripTotalUnits)})
+                </Text>
+                <Text style={styles.batchValue} testID="medicine-details-pack-breakdown">
+                  {medicine.stripsPerPack} {medicine.stripsPerPack === 1 ? 'strip' : 'strips'} ×{' '}
+                  {medicine.unitsPerStrip}{' '}
+                  {getStripUnitPluralLabel(medicine.form, medicine.packUnit, medicine.unitsPerStrip ?? 1)}/strip
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.value} testID="medicine-details-pack-size">
+                {medicine.packQuantity} {medicine.packUnit.toLowerCase()}
+              </Text>
+            )}
           </DetailFieldRow>
 
           <DetailFieldRow
@@ -692,18 +751,21 @@ const styles = StyleSheet.create({
   },
   sectionHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.xs,
   },
   editCommercialBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
+    backgroundColor: colors.primaryLighter,
+    borderColor: colors.primaryLight,
     borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 34,
     borderRadius: borderRadius.full,
   },
   editCommercialBtnText: {
@@ -787,7 +849,7 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.xs,
     lineHeight: 18,
     color: colors.textSecondary,
-    fontFamily: 'monospace',
+    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
     textAlign: 'left',
     flexShrink: 1,
     width: '100%',
@@ -825,7 +887,10 @@ const styles = StyleSheet.create({
     color: '#92400E',
   },
   profitPositive: {
-    color: '#15803D',
+    color: colors.successDark,
+  },
+  profitNegative: {
+    color: colors.errorDark,
   },
   emptyCommercialBox: {
     paddingVertical: spacing.md,

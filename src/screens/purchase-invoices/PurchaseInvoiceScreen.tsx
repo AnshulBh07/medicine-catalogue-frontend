@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
+  KeyboardAvoidingView,
   Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -80,6 +83,7 @@ function statusBadgeVariant(status: InvoiceFieldStatus): BadgeVariant {
 export const PurchaseInvoiceScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<PurchaseInvoiceRouteProp>();
+  const insets = useSafeAreaInsets();
   const importForMedicineForm = route.params?.importForMedicineForm;
   const { isAdmin } = useAuth();
 
@@ -1351,13 +1355,25 @@ export const PurchaseInvoiceScreen: React.FC = () => {
       <Modal
         visible={Boolean(previewUri)}
         transparent
+        statusBarTranslucent
         animationType="fade"
         onRequestClose={() => setPreviewUri(null)}
       >
         <View style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setPreviewUri(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Close invoice image preview"
+          />
           <View style={styles.zoomModalCard}>
-            <TouchableOpacity style={styles.closeZoomBtn} onPress={() => setPreviewUri(null)}>
-              <Icon name="close" size={22} color="#FFFFFF" />
+            <TouchableOpacity
+              style={[styles.closeZoomBtn, { top: Math.max(spacing.lg, insets.top + spacing.sm) }]}
+              onPress={() => setPreviewUri(null)}
+              accessibilityRole="button"
+              accessibilityLabel="Close image zoom"
+            >
+              <Icon name="close" size={22} color={colors.textInverse} />
             </TouchableOpacity>
             {previewUri ? (
               <Image
@@ -1374,18 +1390,40 @@ export const PurchaseInvoiceScreen: React.FC = () => {
       <Modal
         visible={showDistributorModal}
         transparent
+        statusBarTranslucent
         animationType="fade"
         onRequestClose={() => setShowDistributorModal(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          enabled={Platform.OS === 'ios'}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setShowDistributorModal(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close distributor modal"
+          />
           <View style={styles.modalCard}>
             <View style={styles.rowBetween}>
-              <Text style={styles.sectionTitle}>Select or Create Distributor</Text>
-              <TouchableOpacity onPress={() => setShowDistributorModal(false)}>
+              <Text style={styles.sectionTitle} accessibilityRole="header">
+                Select or Create Distributor
+              </Text>
+              <TouchableOpacity
+                onPress={() => setShowDistributorModal(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close distributor modal"
+              >
                 <Icon name="close" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
-            <ScrollView style={styles.modalScroll}>
+            <ScrollView
+              style={styles.modalScroll}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+            >
               {allDistributors.length > 0 ? (
                 <>
                   <Text style={styles.subTitle}>Existing Distributors</Text>
@@ -1393,6 +1431,8 @@ export const PurchaseInvoiceScreen: React.FC = () => {
                     <TouchableOpacity
                       key={d.id}
                       style={styles.candidateCard}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select distributor ${d.name}`}
                       onPress={() => {
                         setDraft((prev) =>
                           prev
@@ -1418,7 +1458,9 @@ export const PurchaseInvoiceScreen: React.FC = () => {
                 Create New Distributor
               </Text>
               {distributorModalError ? (
-                <Text style={styles.errorText}>{distributorModalError}</Text>
+                <Text style={styles.errorText} accessibilityRole="alert">
+                  {distributorModalError}
+                </Text>
               ) : null}
               <FormField label="Distributor Name *">
                 <TextInput value={newDistName} onChangeText={setNewDistName} />
@@ -1431,7 +1473,11 @@ export const PurchaseInvoiceScreen: React.FC = () => {
                 />
               </FormField>
               <FormField label="Phone">
-                <TextInput value={newDistPhone} onChangeText={setNewDistPhone} />
+                <TextInput
+                  value={newDistPhone}
+                  onChangeText={setNewDistPhone}
+                  keyboardType="phone-pad"
+                />
               </FormField>
               <FormField label="Address">
                 <TextInput value={newDistAddress} onChangeText={setNewDistAddress} multiline />
@@ -1444,7 +1490,7 @@ export const PurchaseInvoiceScreen: React.FC = () => {
               />
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Existing Catalogue Medicine Picker Modal */}
@@ -1643,7 +1689,7 @@ const styles = StyleSheet.create({
   },
   candidateCardSelected: {
     borderColor: colors.primary,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: colors.primaryLighter,
   },
   candidateTitle: {
     fontSize: fontSizes.sm,
@@ -1710,8 +1756,11 @@ const styles = StyleSheet.create({
     top: 24,
     right: 12,
     zIndex: 10,
-    padding: 8,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
     borderRadius: borderRadius.full,
   },
   zoomImage: {

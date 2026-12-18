@@ -22,6 +22,7 @@ export * from './PharmacyShelfGraphic';
 export * from './DashboardGraphics';
 export * from './MedicineThumbnailPlaceholder';
 export * from './SearchInput';
+export * from './SearchableSaltSelect';
 export * from './DropdownSelect';
 export * from './DualRangeSlider';
 export * from './AdvancedFilterModal';

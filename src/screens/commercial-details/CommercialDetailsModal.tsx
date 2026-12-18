@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -289,14 +291,19 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={isSubmitting ? undefined : onClose}
       testID="commercial-details-modal"
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
+      >
         <Pressable
           style={styles.backdrop}
-          onPress={onClose}
+          onPress={isSubmitting ? undefined : onClose}
           accessibilityRole="button"
           accessibilityLabel="Close commercial details modal"
         />
@@ -306,7 +313,7 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
           <View style={styles.headerRow}>
             <View style={styles.headerTitleContainer}>
               <View style={styles.headerIconCircle}>
-                <Icon name="tag" size={18} color="#D97706" />
+                <Icon name="tag" size={18} color={colors.roleAdmin} />
               </View>
               <View style={styles.headerTextCol}>
                 <Text style={styles.modalTitle} numberOfLines={1}>
@@ -320,6 +327,8 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
 
             <TouchableOpacity
               onPress={onClose}
+              disabled={isSubmitting}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               style={styles.closeButton}
               accessibilityRole="button"
               accessibilityLabel="Close modal"
@@ -333,6 +342,8 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
           <ScrollView
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
           >
             {isLoading ? (
               <View style={styles.loadingBox}>
@@ -660,7 +671,7 @@ export const CommercialDetailsModal: React.FC<CommercialDetailsModalProps> = ({
             ) : null}
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

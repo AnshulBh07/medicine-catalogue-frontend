@@ -37,7 +37,9 @@ export const FormField: React.FC<FormFieldProps> = ({
       {children}
 
       {error ? (
-        <Text style={styles.errorText}>{error}</Text>
+        <Text style={styles.errorText} accessibilityRole="alert">
+          {error}
+        </Text>
       ) : helperText ? (
         <Text style={styles.helperText}>{helperText}</Text>
       ) : null}
@@ -66,7 +68,7 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: fontSizes.xs,
-    color: colors.error,
+    color: colors.errorDark,
     marginTop: spacing.xs,
     fontWeight: fontWeights.medium,
   },

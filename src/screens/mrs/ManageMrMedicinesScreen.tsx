@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
@@ -39,6 +40,7 @@ export const ManageMrMedicinesScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<ManageMrMedicinesRouteProp>();
   const { mrId, mrName } = route.params;
+  const insets = useSafeAreaInsets();
   const { isAdmin } = useAuth();
 
   // Selection state (Set of medicine IDs)
@@ -246,9 +248,15 @@ export const ManageMrMedicinesScreen: React.FC = () => {
         {/* Content Area */}
         {isLoading ? (
           <LoadingIndicator message="Loading medicines catalogue..." />
+        ) : errorMessage && medicines.length === 0 ? (
+          <ErrorState
+            title="Unable to Load Medicines"
+            message={errorMessage}
+            onRetry={() => void loadInitialData()}
+          />
         ) : medicines.length === 0 ? (
           <EmptyState
-            icon="💊"
+            iconName="medicines"
             title={search.trim() ? 'No Medicines Match Search' : 'No Medicines Available'}
             description={
               search.trim()
@@ -259,26 +267,35 @@ export const ManageMrMedicinesScreen: React.FC = () => {
             onAction={search.trim() ? () => handleSearchChange('') : undefined}
           />
         ) : (
-          <ScrollView
+          <FlatList
+            data={medicines}
+            keyExtractor={(item) => item.id}
             style={styles.scrollList}
-            contentContainerStyle={styles.scrollListContent}
+            contentContainerStyle={[
+              styles.scrollListContent,
+              { paddingBottom: 90 + Math.max(0, insets.bottom) },
+            ]}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={5}
             testID="manage-medicines-list"
-          >
-            {isSearching ? (
-              <View style={styles.searchingRow}>
-                <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={styles.searchingText}>Searching medicines...</Text>
-              </View>
-            ) : null}
-
-            {medicines.map((med) => {
+            ListHeaderComponent={
+              isSearching ? (
+                <View style={styles.searchingRow}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.searchingText}>Searching medicines...</Text>
+                </View>
+              ) : null
+            }
+            renderItem={({ item: med }) => {
               const isSelected = selectedIds.has(med.id);
               const isAssignedToOther = med.mr && med.mr.id !== mrId;
 
               return (
                 <TouchableOpacity
-                  key={med.id}
                   style={[
                     styles.medicineCard,
                     isSelected && styles.medicineCardSelected,
@@ -298,7 +315,7 @@ export const ManageMrMedicinesScreen: React.FC = () => {
                     ]}
                   >
                     {isSelected ? (
-                      <Icon name="check" size={13} color="#FFFFFF" />
+                      <Icon name="check" size={13} color={colors.textInverse} />
                     ) : null}
                   </View>
 
@@ -324,7 +341,7 @@ export const ManageMrMedicinesScreen: React.FC = () => {
                     {/* Conflict Badge */}
                     {isAssignedToOther && !isSelected ? (
                       <View style={styles.conflictBadge}>
-                        <Icon name="person" size={11} color="#B45309" />
+                        <Icon name="person" size={11} color={colors.warningDark} />
                         <Text style={styles.conflictBadgeText} numberOfLines={1}>
                           Assigned to {med.mr?.name}
                         </Text>
@@ -333,12 +350,17 @@ export const ManageMrMedicinesScreen: React.FC = () => {
                   </View>
                 </TouchableOpacity>
               );
-            })}
-          </ScrollView>
+            }}
+          />
         )}
 
         {/* Sticky Bottom Action Bar */}
-        <View style={styles.bottomBar}>
+        <View
+          style={[
+            styles.bottomBar,
+            { paddingBottom: Math.max(spacing.sm, insets.bottom + spacing.xs) },
+          ]}
+        >
           <View style={styles.selectedCountWrapper}>
             <Text style={styles.selectedCountText}>
               {selectedCount} {selectedCount === 1 ? 'medicine' : 'medicines'} selected

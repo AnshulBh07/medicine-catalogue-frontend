@@ -9,6 +9,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type ScrollView,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useNavigation } from '@react-navigation/native';
@@ -34,6 +35,13 @@ import {
   isValidIsoCalendarDate,
   parseStrictDecimal,
 } from '../../utils/validation.utils';
+import {
+  calculateTotalUnits,
+  formatPackagingNotation,
+  getStripUnitPluralLabel,
+  isStripBasedForm,
+  parsePositiveInteger,
+} from '../../utils/packaging.utils';
 import { isAiOcrEnabled } from '../../config/env';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
@@ -277,6 +285,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
   // Packaging State
   const [packQuantity, setPackQuantity] = useState('10');
   const [packUnit, setPackUnit] = useState<MedicinePackUnit | null>('TABLET');
+  const [stripsPerPack, setStripsPerPack] = useState('1');
+  const [unitsPerStrip, setUnitsPerStrip] = useState('10');
 
   // Medical Information State
   const [uses, setUses] = useState('');
@@ -350,6 +360,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
   // Field focus refs for seamless form navigation
   const saltAmountRefs = useRef<Record<string, { focus: () => void } | null>>({});
+  const formScrollRef = useRef<ScrollView | null>(null);
 
   // Auth check for permissions
   const { isAdmin, isLoading: isAuthLoading } = useAuth();
@@ -413,6 +424,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         }
         if (draft.packQuantity) setPackQuantity(draft.packQuantity);
         if (draft.packUnit) setPackUnit(draft.packUnit as MedicinePackUnit);
+        if (draft.stripsPerPack) setStripsPerPack(draft.stripsPerPack);
+        if (draft.unitsPerStrip) setUnitsPerStrip(draft.unitsPerStrip);
         if (draft.uses) setUses(draft.uses);
         if (draft.recommendedAgeGroup) setRecommendedAgeGroup(draft.recommendedAgeGroup);
         if (draft.directions) setDirections(draft.directions);
@@ -588,6 +601,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       saltRows,
       packQuantity,
       packUnit,
+      stripsPerPack,
+      unitsPerStrip,
       uses,
       recommendedAgeGroup,
       directions,
@@ -637,6 +652,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     saltRows,
     packQuantity,
     packUnit,
+    stripsPerPack,
+    unitsPerStrip,
     uses,
     recommendedAgeGroup,
     directions,
@@ -700,6 +717,8 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
     setSaltRows([createEmptySaltRow('salt-row-1')]);
     setPackQuantity('10');
     setPackUnit('TABLET');
+    setStripsPerPack('1');
+    setUnitsPerStrip('10');
     setUses('');
     setRecommendedAgeGroup('Adults');
     setDirections('');
@@ -914,6 +933,27 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         setExistingImageUrl(med.imageUrl || null);
         setPackQuantity(med.packQuantity ? String(med.packQuantity) : '10');
         setPackUnit(med.packUnit || 'TABLET');
+        if (
+          typeof med.stripsPerPack === 'number' &&
+          med.stripsPerPack > 0 &&
+          typeof med.unitsPerStrip === 'number' &&
+          med.unitsPerStrip > 0
+        ) {
+          setStripsPerPack(String(med.stripsPerPack));
+          setUnitsPerStrip(String(med.unitsPerStrip));
+        } else if (
+          isStripBasedForm(med.form) &&
+          typeof med.packQuantity === 'number' &&
+          Number.isInteger(med.packQuantity) &&
+          med.packQuantity > 0
+        ) {
+          // Legacy strip-based medicine: preserve total count as 1 strip × packQuantity
+          setStripsPerPack('1');
+          setUnitsPerStrip(String(med.packQuantity));
+        } else {
+          setStripsPerPack('');
+          setUnitsPerStrip('');
+        }
         setUses(med.uses || '');
         setRecommendedAgeGroup(med.recommendedAgeGroup || 'Adults');
         setDirections(med.directions || '');
@@ -1566,6 +1606,14 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         if (mapped.packQuantity !== undefined) {
           setPackQuantity(mapped.packQuantity);
           nextProv.packQuantity = ocrEntry;
+          const parsedInt = parsePositiveInteger(mapped.packQuantity);
+          if (parsedInt && isStripBasedForm(mapped.form ?? form)) {
+            if (!manual.has('stripsPerPack')) setStripsPerPack('1');
+            if (!manual.has('unitsPerStrip')) {
+              setUnitsPerStrip(String(parsedInt));
+              nextProv.unitsPerStrip = ocrEntry;
+            }
+          }
         } else if (mapped.form && mapped.form !== 'TABLET') {
           // Never leave stale default '10' tablets behind for non-tablet formulations
           setPackQuantity((prev) => (prev === '10' ? '' : prev));
@@ -1710,6 +1758,14 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         if (session.packQuantity && !manual.has('packQuantity')) {
           setPackQuantity(session.packQuantity);
           nextProv.packQuantity = invEntry;
+          const parsedInt = parsePositiveInteger(session.packQuantity);
+          if (parsedInt && isStripBasedForm(session.form ?? form)) {
+            if (!manual.has('stripsPerPack')) setStripsPerPack('1');
+            if (!manual.has('unitsPerStrip')) {
+              setUnitsPerStrip(String(parsedInt));
+              nextProv.unitsPerStrip = invEntry;
+            }
+          }
           appliedLabels.push('Pack Quantity');
         }
         if (session.packUnit && !manual.has('packUnit')) {
@@ -1976,10 +2032,25 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
       errors.manufacturer = 'Manufacturer name must be 255 characters or less';
     }
 
-    const qtyStr = String(packQuantity || '').trim();
-    const qtyResult = parseStrictDecimal(qtyStr, { allowZero: false, max: 99999999.99, maxDecimals: 2 });
-    if (!qtyResult.valid) {
-      errors.packQuantity = 'Pack quantity must be a positive number (max 2 decimals)';
+    const stripBased = isStripBasedForm(form);
+    if (stripBased) {
+      const parsedStrips = parsePositiveInteger(stripsPerPack);
+      const parsedUnits = parsePositiveInteger(unitsPerStrip);
+      if (!parsedStrips || parsedStrips > 10000) {
+        errors.stripsPerPack = 'Strips per pack must be a positive whole number (1–10000)';
+      }
+      if (!parsedUnits || parsedUnits > 10000) {
+        errors.unitsPerStrip =
+          form === 'CAPSULE'
+            ? 'Capsules per strip must be a positive whole number (1–10000)'
+            : 'Tablets per strip must be a positive whole number (1–10000)';
+      }
+    } else {
+      const qtyStr = String(packQuantity || '').trim();
+      const qtyResult = parseStrictDecimal(qtyStr, { allowZero: false, max: 99999999.99, maxDecimals: 2 });
+      if (!qtyResult.valid) {
+        errors.packQuantity = 'Pack quantity must be a positive number (max 2 decimals)';
+      }
     }
 
     if (!packUnit) {
@@ -2116,6 +2187,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
     if (!validateForm()) {
       setGeneralError('Please resolve the highlighted validation errors above.');
+      formScrollRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
 
@@ -2198,11 +2270,19 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           }
         : undefined;
 
+      const stripBased = isStripBasedForm(form);
+      const parsedStrips = stripBased ? parsePositiveInteger(stripsPerPack) : null;
+      const parsedUnits = stripBased ? parsePositiveInteger(unitsPerStrip) : null;
+      const derivedTotal = stripBased ? calculateTotalUnits(parsedStrips, parsedUnits) : null;
+
       const payload = {
         name: name.trim(),
         form: form!,
-        packQuantity: Number(packQuantity.trim()),
+        packQuantity:
+          stripBased && derivedTotal !== null ? derivedTotal : Number(packQuantity.trim()),
         packUnit: packUnit!,
+        stripsPerPack: stripBased ? parsedStrips : null,
+        unitsPerStrip: stripBased ? parsedUnits : null,
         shortDescription: shortDescription.trim() || null,
         imageUrl: finalImageUrl,
         uses: uses.trim() || null,
@@ -2468,6 +2548,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
 
   return (
     <AppScreen
+      scrollRef={formScrollRef}
       headerProps={{
         title: mode === 'create' ? 'Add Medicine' : 'Edit Medicine',
         subtitle: mode === 'create' ? 'New Catalogue Product' : 'Update Catalogue Product',
@@ -2624,6 +2705,21 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               onSelect={(val) => {
                 recordManualEdit('form');
                 setForm(val);
+                if (val === 'TABLET') {
+                  if (!packUnit) setPackUnit('TABLET');
+                  if (!stripsPerPack.trim()) setStripsPerPack('1');
+                  if (!unitsPerStrip.trim()) {
+                    const parsedInt = parsePositiveInteger(packQuantity);
+                    setUnitsPerStrip(parsedInt ? String(parsedInt) : '10');
+                  }
+                } else if (val === 'CAPSULE') {
+                  if (!packUnit) setPackUnit('CAPSULE');
+                  if (!stripsPerPack.trim()) setStripsPerPack('1');
+                  if (!unitsPerStrip.trim()) {
+                    const parsedInt = parsePositiveInteger(packQuantity);
+                    setUnitsPerStrip(parsedInt ? String(parsedInt) : '10');
+                  }
+                }
                 setOpenDropdown(null);
                 if (fieldErrors.form) setFieldErrors((p) => ({ ...p, form: '' }));
               }}
@@ -2768,10 +2864,15 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
           ) : null}
 
           {saltRows.map((row, index) => {
+            const isRowDropdownOpen =
+              openDropdown === `salt-${index}` || openDropdown === `unit-${index}`;
             return (
               <View
                 key={row.id}
-                style={styles.saltRowCard}
+                style={[
+                  styles.saltRowCard,
+                  { zIndex: isRowDropdownOpen ? 100 : Math.max(1, 20 - index) },
+                ]}
                 testID={`salt-row-${index}`}
               >
                 <View style={styles.saltRowHeader}>
@@ -2782,6 +2883,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
                     <TouchableOpacity
                       onPress={() => handleRemoveSaltRow(index)}
                       style={styles.removeSaltButton}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                       accessibilityRole="button"
                       accessibilityLabel={`Remove Salt ${index + 1}`}
                       testID={`remove-salt-${index}`}
@@ -2884,58 +2986,154 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
             disabled={isSubmitting}
           >
             <Icon name="add" size={16} color={colors.primary} />
-            <Text style={styles.addSaltButtonText}>+ Add Another Salt</Text>
+            <Text style={styles.addSaltButtonText}>Add Another Salt</Text>
           </TouchableOpacity>
         </Card>
 
         {/* 3. Packaging Information */}
         <SectionHeader title="3. Packaging Information" />
         <Card style={[styles.card, { zIndex: openDropdown === 'packUnit' ? 100 : 8 }]}>
-          <View style={styles.rowTwoCols}>
-            <View style={styles.colHalf}>
-              <FormField
-                label="Pack Quantity *"
-                error={fieldErrors.packQuantity}
-                helperText={getProvenanceHint('packQuantity', 'e.g. 10, 100, 1')}
-              >
-                <TextInput
-                  placeholder="e.g. 10"
-                  value={packQuantity}
-                  onChangeText={(val) => {
-                    recordManualEdit('packQuantity');
-                    setPackQuantity(val);
-                    if (fieldErrors.packQuantity) setFieldErrors((p) => ({ ...p, packQuantity: '' }));
-                  }}
-                  keyboardType="decimal-pad"
-                  testID="input-pack-quantity"
-                  editable={!isSubmitting}
-                />
-              </FormField>
-            </View>
+          {isStripBasedForm(form) ? (
+            <>
+              <View style={styles.rowTwoCols}>
+                <View style={styles.colHalf}>
+                  <FormField
+                    label="Strips per Pack *"
+                    error={fieldErrors.stripsPerPack}
+                    helperText={getProvenanceHint('stripsPerPack', 'e.g. 1, 10')}
+                  >
+                    <TextInput
+                      placeholder="e.g. 10"
+                      value={stripsPerPack}
+                      onChangeText={(val) => {
+                        recordManualEdit('stripsPerPack');
+                        setStripsPerPack(val);
+                        if (fieldErrors.stripsPerPack) {
+                          setFieldErrors((p) => ({ ...p, stripsPerPack: '' }));
+                        }
+                      }}
+                      keyboardType="number-pad"
+                      testID="input-strips-per-pack"
+                      editable={!isSubmitting}
+                    />
+                  </FormField>
+                </View>
 
-            <View style={[styles.colHalf, { zIndex: openDropdown === 'packUnit' ? 100 : 5 }]}>
-              <DropdownSelect
-                label="Pack Unit *"
-                placeholder="Select Unit"
-                options={PACK_UNIT_OPTIONS}
-                selectedValue={packUnit}
-                onSelect={(val) => {
-                  recordManualEdit('packUnit');
-                  setPackUnit(val);
-                  setOpenDropdown(null);
-                  if (fieldErrors.packUnit) setFieldErrors((p) => ({ ...p, packUnit: '' }));
-                }}
-                isOpen={openDropdown === 'packUnit'}
-                onToggle={() => toggleDropdown('packUnit')}
-                testID="select-pack-unit"
-                disabled={isSubmitting}
-                maxHeight={180}
-              />
-              {fieldErrors.packUnit ? (
-                <Text style={styles.inlineErrorText}>{fieldErrors.packUnit}</Text>
-              ) : null}
+                <View style={styles.colHalf}>
+                  <FormField
+                    label={form === 'CAPSULE' ? 'Capsules per Strip *' : 'Tablets per Strip *'}
+                    error={fieldErrors.unitsPerStrip}
+                    helperText={getProvenanceHint('unitsPerStrip', 'e.g. 10, 15')}
+                  >
+                    <TextInput
+                      placeholder="e.g. 10"
+                      value={unitsPerStrip}
+                      onChangeText={(val) => {
+                        recordManualEdit('unitsPerStrip');
+                        setUnitsPerStrip(val);
+                        if (fieldErrors.unitsPerStrip) {
+                          setFieldErrors((p) => ({ ...p, unitsPerStrip: '' }));
+                        }
+                      }}
+                      keyboardType="number-pad"
+                      testID="input-units-per-strip"
+                      editable={!isSubmitting}
+                    />
+                  </FormField>
+                </View>
+              </View>
+
+              {(() => {
+                const parsedStrips = parsePositiveInteger(stripsPerPack);
+                const parsedUnits = parsePositiveInteger(unitsPerStrip);
+                const notation = formatPackagingNotation(parsedStrips, parsedUnits);
+                const total = calculateTotalUnits(parsedStrips, parsedUnits);
+                if (!notation || total === null) return null;
+                const unitLabel = getStripUnitPluralLabel(form, packUnit, total);
+                return (
+                  <View style={styles.stripPackagingSummary} testID="strip-packaging-summary">
+                    <View style={styles.stripPackagingNotationBadge}>
+                      <Text style={styles.stripPackagingNotationText} testID="strip-packaging-notation">
+                        {notation}
+                      </Text>
+                    </View>
+                    <Text style={styles.stripPackagingTotalText} testID="strip-packaging-total">
+                      Total: {total} {unitLabel}
+                    </Text>
+                  </View>
+                );
+              })()}
+
+              <View style={[styles.fieldWrapper, { zIndex: openDropdown === 'packUnit' ? 100 : 5, marginTop: spacing.sm }]}>
+                <DropdownSelect
+                  label="Pack Unit *"
+                  placeholder="Select Unit"
+                  options={PACK_UNIT_OPTIONS}
+                  selectedValue={packUnit}
+                  onSelect={(val) => {
+                    recordManualEdit('packUnit');
+                    setPackUnit(val);
+                    setOpenDropdown(null);
+                    if (fieldErrors.packUnit) setFieldErrors((p) => ({ ...p, packUnit: '' }));
+                  }}
+                  isOpen={openDropdown === 'packUnit'}
+                  onToggle={() => toggleDropdown('packUnit')}
+                  testID="select-pack-unit"
+                  disabled={isSubmitting}
+                  maxHeight={180}
+                />
+                {fieldErrors.packUnit ? (
+                  <Text style={styles.inlineErrorText}>{fieldErrors.packUnit}</Text>
+                ) : null}
+              </View>
+            </>
+          ) : (
+            <View style={styles.rowTwoCols}>
+              <View style={styles.colHalf}>
+                <FormField
+                  label="Pack Quantity *"
+                  error={fieldErrors.packQuantity}
+                  helperText={getProvenanceHint('packQuantity', 'e.g. 10, 100, 1')}
+                >
+                  <TextInput
+                    placeholder="e.g. 10"
+                    value={packQuantity}
+                    onChangeText={(val) => {
+                      recordManualEdit('packQuantity');
+                      setPackQuantity(val);
+                      if (fieldErrors.packQuantity) setFieldErrors((p) => ({ ...p, packQuantity: '' }));
+                    }}
+                    keyboardType="decimal-pad"
+                    testID="input-pack-quantity"
+                    editable={!isSubmitting}
+                  />
+                </FormField>
+              </View>
+
+              <View style={[styles.colHalf, { zIndex: openDropdown === 'packUnit' ? 100 : 5 }]}>
+                <DropdownSelect
+                  label="Pack Unit *"
+                  placeholder="Select Unit"
+                  options={PACK_UNIT_OPTIONS}
+                  selectedValue={packUnit}
+                  onSelect={(val) => {
+                    recordManualEdit('packUnit');
+                    setPackUnit(val);
+                    setOpenDropdown(null);
+                    if (fieldErrors.packUnit) setFieldErrors((p) => ({ ...p, packUnit: '' }));
+                  }}
+                  isOpen={openDropdown === 'packUnit'}
+                  onToggle={() => toggleDropdown('packUnit')}
+                  testID="select-pack-unit"
+                  disabled={isSubmitting}
+                  maxHeight={180}
+                />
+                {fieldErrors.packUnit ? (
+                  <Text style={styles.inlineErrorText}>{fieldErrors.packUnit}</Text>
+                ) : null}
+              </View>
             </View>
-          </View>
+          )}
         </Card>
 
         {/* 4. Medical & Safety Information */}
@@ -3290,7 +3488,7 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
         ) : null}
 
         {/* Commercial Details */}
-        <View style={styles.sectionHeaderRow}>
+        <View style={[styles.sectionHeaderRow, { flexWrap: 'wrap', gap: spacing.xs }]}>
           <SectionHeader title={mode === 'create' ? '8. Commercial Details (First Batch)' : '7. Commercial Details'} />
           <TouchableOpacity
             onPress={() =>
@@ -3303,15 +3501,19 @@ export const MedicineForm: React.FC<MedicineFormProps> = ({
               })
             }
             disabled={isSubmitting}
+            accessibilityRole="button"
+            accessibilityLabel="Import commercial details from Purchase Invoice"
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             testID="btn-import-from-purchase-invoice"
             style={{
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
-              paddingHorizontal: 10,
-              paddingVertical: 6,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              minHeight: 36,
               borderRadius: 8,
-              backgroundColor: colors.primaryLight ?? '#EEF2FF',
+              backgroundColor: colors.primaryLight,
             }}
           >
             <Icon name="commercial" size={14} color={colors.primary} />
@@ -4164,5 +4366,35 @@ const styles = StyleSheet.create({
     fontSize: fontSizes.xs,
     color: '#B45309',
     lineHeight: 16,
+  },
+  stripPackagingSummary: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+    backgroundColor: colors.primaryLighter,
+    borderWidth: 1,
+    borderColor: colors.primaryLight,
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  stripPackagingNotationBadge: {
+    backgroundColor: '#085444',
+    borderRadius: borderRadius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+  },
+  stripPackagingNotationText: {
+    fontSize: fontSizes.xs,
+    fontWeight: fontWeights.bold,
+    color: '#FFFFFF',
+  },
+  stripPackagingTotalText: {
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.semibold,
+    color: '#065F46',
   },
 });

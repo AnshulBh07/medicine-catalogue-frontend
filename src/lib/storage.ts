@@ -59,6 +59,8 @@ export interface MedicineDraft {
   }>;
   packQuantity: string;
   packUnit: string | null;
+  stripsPerPack?: string;
+  unitsPerStrip?: string;
   uses: string;
   recommendedAgeGroup: string;
   directions: string;

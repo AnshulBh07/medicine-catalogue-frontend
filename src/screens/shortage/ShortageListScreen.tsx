@@ -566,6 +566,7 @@ export const ShortageListScreen: React.FC = () => {
 const styles = StyleSheet.create({
   screenContainer: {
     flexGrow: 1,
+    padding: 0,
     paddingHorizontal: 16,
   },
   scrollContent: {

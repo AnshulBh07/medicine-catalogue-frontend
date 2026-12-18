@@ -1,6 +1,6 @@
 import { Platform, type ViewStyle } from 'react-native';
 import { colors } from './colors';
-import { borderRadius, componentHeights, iconSizes, spacing } from './spacing';
+import { borderRadius, componentHeights, iconSizes, spacing, touchTarget } from './spacing';
 import { fontSizes, fontWeights, typography } from './typography';
 
 const createShadow = (
@@ -26,6 +26,7 @@ export const theme = {
   spacing,
   borderRadius,
   componentHeights,
+  touchTarget,
   iconSizes,
   fontSizes,
   fontWeights,

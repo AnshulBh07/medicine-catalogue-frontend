@@ -327,6 +327,7 @@ export const AddEditAlternativeScreen: React.FC = () => {
   return (
     <AppScreen
       scrollable={false}
+      contentContainerStyle={{ padding: 0 }}
       headerProps={{
         title: isEditMode ? 'Edit Alternatives' : 'Add Alternative',
         subtitle: 'Configure approved replacements',
@@ -336,6 +337,8 @@ export const AddEditAlternativeScreen: React.FC = () => {
     >
       <ScrollView
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={styles.contentContainer}
       >
         {/* Error banner */}
@@ -452,13 +455,19 @@ export const AddEditAlternativeScreen: React.FC = () => {
           <TouchableOpacity
             style={styles.addAlternativeButton}
             onPress={() => openPicker('alternative')}
+            accessibilityRole="button"
+            accessibilityLabel={
+              selectedAlternatives.length > 0
+                ? 'Add another alternative medicine'
+                : 'Select approved alternative medicine'
+            }
             testID="add-alternative-trigger"
           >
             <Icon name="plus" size={16} color="#047857" />
             <Text style={styles.addAlternativeButtonText}>
               {selectedAlternatives.length > 0
-                ? '+ Add Another Alternative'
-                : '+ Select Approved Alternative'}
+                ? 'Add Another Alternative'
+                : 'Select Approved Alternative'}
             </Text>
           </TouchableOpacity>
         </View>

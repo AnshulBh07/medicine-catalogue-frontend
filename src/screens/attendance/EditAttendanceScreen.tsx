@@ -574,7 +574,8 @@ export const EditAttendanceScreen: React.FC = () => {
               <View style={styles.impactCol}>
                 <Text style={styles.impactLabel}>Status Transition</Text>
                 <Text style={styles.impactStatusChange}>
-                  {initialStatus} → {selectedStatus}
+                  {initialStatus.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())} →{' '}
+                  {selectedStatus.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
                 </Text>
               </View>
             </View>

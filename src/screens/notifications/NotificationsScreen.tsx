@@ -425,7 +425,7 @@ export const NotificationsScreen: React.FC = () => {
   }, [notifications]);
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
       {/* 1. Header matching Reference Image */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
@@ -467,12 +467,15 @@ export const NotificationsScreen: React.FC = () => {
               activeOpacity={0.7}
               accessibilityRole="button"
               accessibilityLabel={`Filter by ${pill.label}`}
+              accessibilityState={{ selected: isActive }}
             >
               <Text
                 style={[
                   styles.filterPillText,
                   isActive ? styles.filterPillTextActive : styles.filterPillTextInactive,
                 ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
               >
                 {pill.label}
               </Text>
@@ -511,8 +514,9 @@ export const NotificationsScreen: React.FC = () => {
           keyExtractor={(item, index) =>
             item.type === 'header' ? `header-${item.dateGroup}-${index}` : `notif-${item.notification.id}`
           }
-          initialNumToRender={50}
-          maxToRenderPerBatch={50}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={5}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -634,7 +638,9 @@ const styles = StyleSheet.create({
   },
   filterPill: {
     flex: 1,
+    minHeight: 40,
     paddingVertical: 8,
+    paddingHorizontal: 6,
     borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',

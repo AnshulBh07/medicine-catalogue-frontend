@@ -7,7 +7,7 @@ import { DashboardScreen } from '../screens/dashboard/DashboardScreen';
 import { MedicinesScreen } from '../screens/medicines/MedicinesScreen';
 import { MrsScreen } from '../screens/mrs/MrsScreen';
 import { MoreScreen } from '../screens/more/MoreScreen';
-import { fontWeights } from '../theme';
+import { borderRadius, colors, fontSizes, fontWeights, spacing } from '../theme';
 import type { AppTabsParamList } from '../types/navigation';
 
 const Tab = createBottomTabNavigator<AppTabsParamList>();
@@ -21,13 +21,13 @@ export const TabNavigator: React.FC = () => {
       initialRouteName="DashboardTab"
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: '#134636',
-        tabBarInactiveTintColor: '#64748B',
+        tabBarActiveTintColor: colors.primaryDark,
+        tabBarInactiveTintColor: colors.textSecondary,
         tabBarStyle: [
           styles.tabBar,
           {
-            height: 68 + bottomInset,
-            paddingBottom: Math.max(8, bottomInset),
+            minHeight: 68 + bottomInset,
+            paddingBottom: Math.max(spacing.sm, bottomInset),
           },
         ],
         tabBarLabelStyle: styles.tabLabel,
@@ -47,7 +47,7 @@ export const TabNavigator: React.FC = () => {
               <Icon
                 name={iconName}
                 size={focused ? 20 : 22}
-                color={focused ? '#134636' : '#64748B'}
+                color={focused ? colors.primaryDark : colors.textSecondary}
               />
             </View>
           );
@@ -80,22 +80,22 @@ export const TabNavigator: React.FC = () => {
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: '#FFFFFF',
-    borderTopColor: '#E2E8F0',
+    backgroundColor: colors.tabBarBackground,
+    borderTopColor: colors.tabBarBorder,
     borderTopWidth: 1,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    height: 68,
-    paddingBottom: 8,
+    borderTopLeftRadius: borderRadius.xxl,
+    borderTopRightRadius: borderRadius.xxl,
+    minHeight: 68,
+    paddingBottom: spacing.sm,
     paddingTop: 6,
-    shadowColor: '#0F172A',
+    shadowColor: colors.textPrimary,
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.04,
     shadowRadius: 8,
     elevation: 6,
   },
   tabLabel: {
-    fontSize: 11,
+    fontSize: fontSizes.xs,
     fontWeight: fontWeights.semibold,
     marginTop: 2,
   },
@@ -107,6 +107,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   tabIconActivePill: {
-    backgroundColor: '#DCFCE7',
+    backgroundColor: colors.primaryLight,
   },
 });
