@@ -963,6 +963,7 @@ function classifyFailureForFallback(error: unknown): {
   message: string;
   shouldRetry503: boolean;
   retryableByUser: boolean;
+  retryAfterMs?: number;
 } {
   if (error instanceof ApiError) {
     const details =
@@ -1073,15 +1074,28 @@ function classifyFailureForFallback(error: unknown): {
       };
     }
 
-    if (error.statusCode === 503 || details?.category === 'MODEL_UNAVAILABLE') {
+    if (
+      error.statusCode === 503 ||
+      error.code === 'AI_MODEL_UNAVAILABLE' ||
+      details?.category === 'MODEL_UNAVAILABLE'
+    ) {
       const alreadyRetriedOnServer =
         Boolean(details?.alreadyRetried) || error.code === 'SERVICE_BUSY';
+      const retryAfterMs =
+        typeof details?.retryAfterMs === 'number' &&
+        Number.isFinite(details.retryAfterMs) &&
+        details.retryAfterMs > 0
+          ? details.retryAfterMs
+          : undefined;
+      const waitSec = retryAfterMs ? Math.max(1, Math.ceil(retryAfterMs / 1000)) : null;
       return {
         reason: 'SERVICE_UNAVAILABLE',
-        message:
-          'AI extraction model is temporarily overloaded. Local on-device OCR result is preserved — you can retry AI extraction in a moment.',
+        message: waitSec
+          ? `AI extraction model is temporarily overloaded (try again in ~${waitSec}s). Local on-device OCR result is preserved.`
+          : 'AI extraction model is temporarily overloaded. Local on-device OCR result is preserved — you can retry AI extraction in a moment.',
         shouldRetry503: error.statusCode === 503 && !alreadyRetriedOnServer,
         retryableByUser: details?.retryable !== false,
+        retryAfterMs,
       };
     }
 
@@ -1373,7 +1387,11 @@ export async function executeAssistedOcrWithFallback(
 
       const classified = classifyFailureForFallback(error);
       if (classified.shouldRetry503 && attempt < MAX_503_ATTEMPTS) {
-        await sleep(retryDelayMs, options?.signal);
+        const effectiveDelayMs =
+          classified.retryAfterMs !== undefined
+            ? Math.min(5_000, Math.max(retryDelayMs, classified.retryAfterMs))
+            : retryDelayMs;
+        await sleep(effectiveDelayMs, options?.signal);
         continue;
       }
 

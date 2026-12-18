@@ -263,6 +263,17 @@ describe('Gemini Reliability — Frontend Error Classification, Retry & Duplicat
     expect(overloaded.canRetry).toBe(true);
     expect(overloaded.severity).toBe('warning');
 
+    const generic502 = classifyAiUiError(
+      new ApiError(502, 'AI_PROVIDER_ERROR', 'Temporary provider error', {
+        category: 'UNKNOWN_ERROR',
+        retryable: true,
+      }),
+      'research',
+    );
+    expect(generic502.category).toBe('UNKNOWN_ERROR');
+    expect(generic502.title).not.toContain('Overloaded');
+    expect(generic502.canRetry).toBe(true);
+
     const timeout = classifyAiUiError(new ApiError(408, 'REQUEST_TIMEOUT', 'Timed out'), 'research');
     expect(timeout.category).toBe('REQUEST_TIMEOUT');
     expect(timeout.canRetry).toBe(true);

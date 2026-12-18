@@ -206,9 +206,7 @@ export function classifyAiUiError(
     if (
       error.code === 'AI_MODEL_UNAVAILABLE' ||
       backendCategory === 'MODEL_UNAVAILABLE' ||
-      error.statusCode === 503 ||
-      error.statusCode === 502 ||
-      error.statusCode === 500
+      error.statusCode === 503
     ) {
       const waitText = retryAfterSeconds
         ? `Please wait about ${retryAfterSeconds}s and tap Retry.`
@@ -219,6 +217,16 @@ export function classifyAiUiError(
         message: `The Gemini AI model is experiencing temporary capacity issues. ${waitText} ${manualFallbackHint}`,
         canRetry: details?.retryable !== false,
         retryAfterSeconds,
+        severity: 'warning',
+      };
+    }
+
+    if (error.statusCode === 502 || error.statusCode === 500) {
+      return {
+        category: 'UNKNOWN_ERROR',
+        title: 'AI Service Temporarily Unavailable',
+        message: `${error.message || 'The server encountered a temporary error while contacting Gemini AI.'} ${manualFallbackHint}`,
+        canRetry: details?.retryable !== false,
         severity: 'warning',
       };
     }
